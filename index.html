@@ -217,7 +217,11 @@ function joinUrl(team){
   return base + 'joueur.html' + location.search + '#' + NET.code + '.' + team + '.' + NET.bi;
 }
 function openNet(){
-  if (!NET.code) NET.code = rnd(5);
+  if (!NET.code) {
+    let c = ''; try { c = localStorage.getItem('quiz-host-code') || ''; } catch (e) {}
+    NET.code = /^[A-Z0-9]{5}$/.test(c) ? c : rnd(5);
+    try { localStorage.setItem('quiz-host-code', NET.code); } catch (e) {}
+  }
   if (typeof mqtt === 'undefined') { NET.status = 'bad'; NET.err = 'bibliothèque non chargée'; return; }
   NET.clients = []; NET.up = [];
   NET.status = 'wait';
