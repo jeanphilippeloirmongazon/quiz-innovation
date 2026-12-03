@@ -65,120 +65,132 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--gold); outl
 </head>
 <body>
 <main class="wrap" id="app" aria-live="polite"></main>
-<script src="lib/peerjs.min.js"></script>
+<script src="lib/mqtt.min.js"></script>
 <script>
 const LETTERS = ['A', 'B', 'C', 'D'];
+const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
 const app = document.getElementById('app');
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = n => Number(n).toLocaleString('fr-FR');
 const safeColor = c => /^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#556';
+const rnd = n => Math.random().toString(36).slice(2, 2 + n);
 
-let code = (location.hash.slice(1) || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-let peer = null, conn = null, st = null, status = 'idle', deadline = 0, tickId = null, retry = null, lastQ = -1, connTimer = null;
-const diag = { lib: typeof Peer !== 'undefined', server: 'attente', screen: 'attente', err: '' };
-
-function peerOpts(){
-  const p = new URLSearchParams(location.search), h = p.get('peerhost');
-  return h ? { host: h, port: +(p.get('peerport') || 9000), path: '/', secure: false } : {};
+let code = '', fixedTeam = null, bi = 0;
+function parseHash(){
+  const parts = (location.hash.slice(1) || '').split('.');
+  code = (parts[0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  const t = parseInt(parts[1], 10), b = parseInt(parts[2], 10);
+  fixedTeam = Number.isInteger(t) && t >= 0 && t < 8 ? t : null;
+  bi = Number.isInteger(b) && b >= 0 && b < BROKERS.length ? b : 0;
 }
-function savedTeam(){ try { const v = localStorage.getItem('quiz-team-' + code); return v === null ? null : +v; } catch (e) { return null; } }
-function saveTeam(t){ try { localStorage.setItem('quiz-team-' + code, String(t)); } catch (e) {} }
+parseHash();
+function store(k, v){ try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { return null; } }
+let pid = store('quiz-pid'); if (!pid) { pid = rnd(10); store('quiz-pid', pid); }
 
-function resetPeer(){
-  clearTimeout(retry); clearTimeout(connTimer);
-  try { conn && conn.close(); } catch (e) {}
-  try { peer && peer.destroy(); } catch (e) {}
-  conn = null; peer = null;
+let client = null, st = null, status = 'idle', deadline = 0, tickId = null, lastQ = -1, waitTimer = null, helloTimer = null;
+let myTeam = null, myPick = {};
+const diag = { server: 'attente', game: 'attente', err: '' };
+
+function brokerUrl(){ const b = new URLSearchParams(location.search).get('broker'); return b || BROKERS[bi]; }
+function topicBase(){ return 'quiz-innov-jplm/' + code; }
+function initTeam(){
+  if (fixedTeam !== null) { myTeam = fixedTeam; store('quiz-team-' + code, String(fixedTeam)); }
+  else { const v = store('quiz-team-' + code); myTeam = v === null ? null : +v; }
 }
+
 function connect(){
-  resetPeer();
-  diag.lib = typeof Peer !== 'undefined'; diag.err = '';
+  clearTimeout(waitTimer);
+  if (client) { try { client.end(true); } catch (e) {} client = null; }
   if (!code) { status = 'nocode'; render(); return; }
-  if (!diag.lib) { status = 'error'; diag.err = 'bibliothèque non chargée'; render(); return; }
-  status = 'connecting'; diag.server = 'en cours'; diag.screen = 'attente'; render();
-  const p = new Peer(peerOpts());
-  peer = p;
-  p.on('open', () => { if (peer !== p) return; diag.server = 'connecté'; render(); openConn(); });
-  p.on('error', e => {
-    if (peer !== p) return;
-    diag.err = e.type || String(e);
-    if (e.type === 'peer-unavailable') { status = 'notfound'; diag.screen = 'introuvable'; }
-    else if (status !== 'connected') { status = 'error'; if (diag.server !== 'connecté') diag.server = 'échec'; }
-    render(); scheduleRetry();
-  });
-  p.on('disconnected', () => { try { p.reconnect(); } catch (e) {} });
-}
-function openConn(){
-  const c = peer.connect('quiz-innov-' + code, { reliable: true });
-  conn = c; diag.screen = 'en cours'; render();
-  clearTimeout(connTimer);
-  connTimer = setTimeout(() => {
-    if (conn === c && !c.open) { status = 'timeout'; diag.screen = 'délai dépassé'; render(); scheduleRetry(); }
-  }, 12000);
-  c.on('open', () => {
-    if (conn !== c) return;
-    clearTimeout(connTimer);
-    status = 'connected'; diag.screen = 'connecté';
-    const t = savedTeam();
-    if (t !== null) c.send({ type: 'join', team: t }); else c.send({ type: 'hello' });
+  if (typeof mqtt === 'undefined') { status = 'error'; diag.err = 'bibliothèque non chargée'; render(); return; }
+  initTeam();
+  status = 'connecting'; diag.server = 'en cours'; diag.game = 'attente'; diag.err = ''; render();
+  const c = mqtt.connect(brokerUrl(), { clientId: 'p-' + pid + '-' + rnd(4), connectTimeout: 8000, reconnectPeriod: 2500, clean: true, keepalive: 30 });
+  client = c;
+  c.on('connect', () => {
+    if (client !== c) return;
+    diag.server = 'connecté';
+    c.subscribe(topicBase() + '/state', { qos: 1 });
+    hello();
+    if (!st) {
+      diag.game = 'recherche';
+      clearTimeout(waitTimer);
+      waitTimer = setTimeout(() => { if (!st && client === c) { status = 'notfound'; diag.game = 'introuvable'; render(); } }, 8000);
+    }
     render();
   });
-  c.on('data', d => { if (d && d.type === 'state') onState(d); });
-  c.on('close', () => { if (conn !== c) return; status = 'lost'; diag.screen = 'perdu'; render(); scheduleRetry(); });
-  c.on('error', e => { diag.err = (e && e.type) || 'connexion'; render(); });
+  c.on('message', (topic, buf) => {
+    let d; try { d = JSON.parse(buf.toString()); } catch (e) { return; }
+    if (d && d.v === 1) onState(d);
+  });
+  c.on('error', e => { diag.err = String((e && e.message) || e).slice(0, 80); if (!st) { status = 'error'; diag.server = 'échec'; } render(); });
+  c.on('offline', () => { if (client === c) { diag.server = 'hors ligne'; if (!st) status = 'error'; render(); } });
 }
-function scheduleRetry(){ clearTimeout(retry); retry = setTimeout(connect, 5000); }
+function hello(){ send('hello', { team: myTeam }); }
+function send(kind, obj){
+  if (!client || !client.connected) return;
+  try { client.publish(topicBase() + '/' + kind, JSON.stringify(Object.assign({ pid }, obj)), { qos: 1 }); } catch (e) {}
+}
+clearInterval(helloTimer); helloTimer = setInterval(hello, 15000);
 
 function onState(d){
-  st = d;
-  if (d.q && (d.phase === 'question')) deadline = Date.now() + d.q.left * 1000;
-  if (d.team !== null && d.team !== undefined) saveTeam(d.team);
+  clearTimeout(waitTimer);
+  st = d; status = 'connected'; diag.game = 'trouvée';
+  if (myTeam !== null && myTeam >= d.teams.length && d.teams.length) myTeam = null;
+  if (d.q && d.phase === 'question') deadline = Date.now() + d.q.left * 1000;
   if (d.q && d.q.i !== lastQ && d.phase === 'question' && navigator.vibrate) { try { navigator.vibrate(60); } catch (e) {} }
   if (d.q) lastQ = d.q.i;
   render();
 }
 function left(){ return Math.max(0, (deadline - Date.now()) / 1000); }
-function send(m){ try { conn && conn.open && conn.send(m); } catch (e) {} }
+function teamPick(){
+  if (!st || myTeam === null) return null;
+  const p = st.picks && st.picks[myTeam];
+  if (p !== undefined && p !== null) return p;
+  return st.q && myPick[st.q.i] !== undefined ? myPick[st.q.i] : null;
+}
+function rank(){ return st && st.order ? st.order.indexOf(myTeam) + 1 : 0; }
 
 function teamChip(){
-  if (!st || st.team === null || !st.teams[st.team]) return '';
-  const t = st.teams[st.team];
+  if (!st || myTeam === null || !st.teams[myTeam]) return '';
+  const t = st.teams[myTeam];
   return `<span class="chip"><i style="background:${safeColor(t.color)}"></i>${esc(t.name)}</span>`;
 }
-
 function render(){
   clearInterval(tickId); tickId = null;
   if (status !== 'connected' || !st) return renderConn();
   const p = st.phase;
   if (!st.teams.length || p === 'setup') return screen(`<p class="eyebrow">Quiz des équipes</p><h1>Vous êtes connecté !</h1><p class="muted">L’animateur prépare la partie. Gardez cette page ouverte.</p>`);
-  if (st.team === null || st.team === undefined || !st.teams[st.team]) return renderTeams();
-  if (p === 'lobby') return screen(`<p class="eyebrow">${esc(st.round)}</p><div>${teamChip()}</div><h1>C’est noté !</h1><p class="muted">Regardez l’écran : la première question arrive.</p><button class="link" id="change">Changer d’équipe</button>`, () => {
-    document.getElementById('change').onclick = () => { st.team = null; try { localStorage.removeItem('quiz-team-' + code); } catch (e) {} send({ type: 'join', team: -1 }); render(); };
+  if (myTeam === null || !st.teams[myTeam]) return renderTeams();
+  const r = rank(), sc = st.teams[myTeam].score;
+  if (p === 'lobby') return screen(`<p class="eyebrow">${esc(st.round)}</p><div>${teamChip()}</div><h1>Vous êtes dans l’équipe !</h1><p class="muted">Regardez l’écran : la première question arrive.</p>${fixedTeam === null ? '<button class="link" id="change">Changer d’équipe</button>' : ''}`, () => {
+    const ch = document.getElementById('change');
+    if (ch) ch.onclick = () => { myTeam = null; store('quiz-team-' + code, null); hello(); render(); };
   });
   if (p === 'question' || p === 'reveal') return renderQuestion();
-  if (p === 'board') return screen(`<p class="eyebrow">Classement</p><div>${teamChip()}</div><p class="big">${st.rank}<sup style="font-size:.4em">${st.rank === 1 ? 're' : 'e'}</sup></p><p class="muted">sur ${st.teams.length} équipes · ${fmt(st.teams[st.team].score)} points</p>`);
-  if (p === 'end') return screen(`<p class="eyebrow">Fin de la manche</p><div>${teamChip()}</div><p class="big">${st.rank === 1 ? 'Victoire !' : st.rank + (st.rank === 1 ? 're' : 'e') + ' place'}</p><p class="muted">${fmt(st.teams[st.team].score)} points. Merci d’avoir joué !</p>`);
+  if (p === 'board') return screen(`<p class="eyebrow">Classement</p><div>${teamChip()}</div><p class="big">${r}<sup style="font-size:.4em">${r === 1 ? 're' : 'e'}</sup></p><p class="muted">sur ${st.teams.length} équipes · ${fmt(sc)} points</p>`);
+  if (p === 'end') return screen(`<p class="eyebrow">Fin de la manche</p><div>${teamChip()}</div><p class="big">${r === 1 ? 'Victoire !' : r + 'e place'}</p><p class="muted">${fmt(sc)} points. Merci d’avoir joué !</p>`);
   screen('<h1>En attente…</h1>');
 }
 function screen(html, after){ app.innerHTML = `<div class="center">${html}</div>`; if (after) after(); }
 
 function renderConn(){
   const msg = {
-    idle: 'Connexion…', connecting: 'Connexion à l’écran de la salle…',
-    notfound: 'Aucune partie ne correspond à ce code. Vérifiez le code affiché à l’écran.',
-    error: 'Impossible de joindre le serveur de mise en relation. Vérifiez la connexion internet du téléphone ; nouvel essai dans 5 secondes.',
-    timeout: 'Le serveur répond, mais la liaison directe avec l’écran n’aboutit pas : le réseau la bloque sans doute. Essayez en 4G ou sur un autre Wi-Fi. Nouvel essai dans 5 secondes.',
-    lost: 'Connexion perdue. Reconnexion…', nocode: 'Entrez le code affiché à l’écran.', connected: 'Connexion…'
+    idle: 'Connexion…', connecting: 'Connexion en cours…',
+    notfound: 'Connecté, mais aucune partie active avec ce code. Vérifiez que l’écran de la salle affiche bien les QR codes, puis rescannez.',
+    error: 'Impossible de joindre le relais internet. Vérifiez la connexion du téléphone (Wi-Fi ou 4G) ; nouvel essai automatique.',
+    nocode: 'Scannez le QR code de votre équipe, ou entrez le code affiché à l’écran.'
   }[status] || 'Connexion…';
   app.innerHTML = `<div class="center">
     <p class="eyebrow">Quiz des équipes</p><h1>Rejoindre la partie</h1><p class="muted">${msg}</p>
-    <p class="muted" style="font-size:13px">Serveur : ${esc(diag.server)} · Écran : ${esc(diag.screen)}${diag.err ? ' · erreur : ' + esc(diag.err) : ''}</p>
+    <p class="muted" style="font-size:13px">Relais : ${esc(diag.server)} · Partie : ${esc(diag.game)}${diag.err ? ' · ' + esc(diag.err) : ''}</p>
     <form class="codein" id="f"><input id="code" inputmode="text" autocomplete="off" autocapitalize="characters" maxlength="8" placeholder="CODE" value="${esc(code)}" aria-label="Code de la partie"><button class="btn" type="submit">OK</button></form>
   </div>`;
   document.getElementById('f').onsubmit = e => {
     e.preventDefault();
     const v = document.getElementById('code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (v) { code = v; history.replaceState(null, '', '#' + code); lastQ = -1; st = null; } connect();
+    if (v && v !== code) { code = v; fixedTeam = null; history.replaceState(null, '', '#' + code); }
+    st = null; lastQ = -1; connect();
   };
 }
 function renderTeams(){
@@ -186,21 +198,22 @@ function renderTeams(){
     <p class="eyebrow">${esc(st.round)}</p><h1>Choisissez votre équipe</h1>
     <div class="teams">${st.teams.map((t, i) => `<button class="team" data-i="${i}" style="background:${safeColor(t.color)}">${esc(t.name)}</button>`).join('')}</div>
   </div>`;
-  app.querySelectorAll('.team').forEach(b => b.onclick = () => { send({ type: 'join', team: +b.dataset.i }); });
+  app.querySelectorAll('.team').forEach(b => b.onclick = () => { myTeam = +b.dataset.i; store('quiz-team-' + code, String(myTeam)); hello(); render(); });
 }
 function renderQuestion(){
-  const q = st.q, reveal = st.phase === 'reveal', mine = st.pick, over = !reveal && left() <= 0;
+  const q = st.q, reveal = st.phase === 'reveal', mine = teamPick(), over = !reveal && left() <= 0;
+  const correct = st.correct;
   const ans = q.answers.map((a, k) => {
     let cls = 'ans ' + LETTERS[k];
-    if (reveal) cls += k === st.correct ? ' right' : ' off';
+    if (reveal) cls += k === correct ? ' right' : ' off';
     else if (mine !== null) cls += k === mine ? ' mine' : ' off';
     else if (over) cls += ' off';
     return `<button class="${cls}" data-k="${k}" ${reveal || mine !== null || over ? 'disabled' : ''}><span class="l">${LETTERS[k]}</span><span>${esc(a)}</span></button>`;
   }).join('');
   let foot = '';
   if (reveal) {
-    const ok = st.gain > 0;
-    foot = `<div class="verdict ${ok ? 'ok' : 'ko'}"><p class="big">${ok ? '+' + fmt(st.gain) : 'Raté'}</p><p>${ok ? 'Bonne réponse !' : (mine === null ? 'Pas de réponse.' : 'La bonne réponse était ' + LETTERS[st.correct] + '.')}</p>${st.explain ? `<p class="muted">${esc(st.explain)}</p>` : ''}</div>`;
+    const gain = (st.gains && st.gains[myTeam]) || 0, ok = gain > 0;
+    foot = `<div class="verdict ${ok ? 'ok' : 'ko'}"><p class="big">${ok ? '+' + fmt(gain) : 'Raté'}</p><p>${ok ? 'Bonne réponse !' : (mine === null ? 'Pas de réponse.' : 'La bonne réponse était ' + LETTERS[correct] + '.')}</p>${st.explain ? `<p class="muted">${esc(st.explain)}</p>` : ''}</div>`;
   } else if (mine !== null) foot = `<p class="muted" style="text-align:center">Réponse de votre équipe : <b>${LETTERS[mine]}</b>. Regardez l’écran !</p>`;
   else if (over) foot = `<p class="muted" style="text-align:center">Temps écoulé.</p>`;
   app.innerHTML = `
@@ -211,7 +224,7 @@ function renderQuestion(){
     ${foot}`;
   app.querySelectorAll('.ans:not([disabled])').forEach(b => b.onclick = () => {
     const k = +b.dataset.k;
-    st.pick = k; send({ type: 'answer', k }); render();
+    myPick[q.i] = k; send('answer', { team: myTeam, k, qi: q.i }); render();
   });
   if (!reveal && mine === null && !over) {
     tickId = setInterval(() => {
@@ -221,8 +234,8 @@ function renderQuestion(){
     }, 200);
   }
 }
-window.addEventListener('hashchange', () => { const v = location.hash.slice(1).toUpperCase(); if (v && v !== code) { code = v; st = null; connect(); } });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && status !== 'connected') connect(); });
+window.addEventListener('hashchange', () => { const old = code; parseHash(); if (code && code !== old) { st = null; connect(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && client && !client.connected) { try { client.reconnect(); } catch (e) {} } });
 connect();
 </script>
 </body>

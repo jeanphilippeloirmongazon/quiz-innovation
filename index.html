@@ -109,6 +109,10 @@ details summary { cursor: pointer; font-weight: 600; }
 @media (max-width: 700px) {
   .setup-grid, .answers, .rounds { grid-template-columns: 1fr; }
 }
+.qrgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+.qrcard { background: var(--panel); border-radius: 16px; border-top: 10px solid var(--line); padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; min-width: 0; }
+.qrcard .qr { width: 100%; max-width: 260px; }
+.qrcard .cnt { color: var(--fg); font-family: var(--display); font-size: 22px; }
 /* lobby */
 .lobby { display: grid; grid-template-columns: minmax(0, 360px) 1fr; gap: 24px; align-items: start; }
 .qr { background: #fff; border-radius: 16px; padding: 14px; line-height: 0; }
@@ -129,7 +133,7 @@ details summary { cursor: pointer; font-weight: 600; }
 </head>
 <body>
 <div class="wrap" id="app"></div>
-<script src="lib/peerjs.min.js"></script>
+<script src="lib/mqtt.min.js"></script>
 <script src="lib/qrcode.js"></script>
 <script>
 const COLORS = ['#E8743B','#3D8BD9','#9B6BD3','#2BA88A','#D4527E','#C9A227','#5AA9C9','#8C9A3B'];
@@ -201,82 +205,97 @@ const app = document.getElementById('app');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt = n => n.toLocaleString('fr-FR');
 
-/* ---------- connexion des téléphones (PeerJS, pair à pair) ---------- */
-const NET = { peer: null, conns: [], code: '', status: 'off' };
+/* ---------- connexion des téléphones (relais MQTT par internet, port sécurisé) ---------- */
+const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
+const NET = { client: null, code: '', status: 'off', bi: 0, err: '', phones: {} };
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-function peerOpts(){
-  const p = new URLSearchParams(location.search), h = p.get('peerhost');
-  return h ? { host: h, port: +(p.get('peerport') || 9000), path: '/', secure: false } : {};
-}
-function joinUrl(){
+const rnd = n => Array.from({length: n}, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+function brokerList(){ const b = new URLSearchParams(location.search).get('broker'); return b ? [b] : BROKERS; }
+function topicBase(){ return 'quiz-innov-jplm/' + NET.code; }
+function joinUrl(team){
   const base = location.href.replace(/[#?].*$/, '').replace(/index\.html$/, '');
-  return base + 'joueur.html' + location.search + '#' + NET.code;
+  return base + 'joueur.html' + location.search + '#' + NET.code + '.' + team + '.' + NET.bi;
 }
 function openNet(){
-  if (NET.peer || typeof Peer === 'undefined') { if (typeof Peer === 'undefined') NET.status = 'bad'; return; }
-  NET.code = Array.from({length: 5}, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
-  NET.status = 'wait';
-  const peer = new Peer('quiz-innov-' + NET.code, peerOpts());
-  NET.peer = peer;
-  peer.on('open', () => { NET.status = 'ok'; netChanged(); });
-  peer.on('connection', conn => {
-    conn.team = null;
-    conn.on('open', () => { NET.conns.push(conn); sendState(conn); netChanged(); });
-    conn.on('data', d => onMsg(conn, d));
-    conn.on('close', () => { NET.conns = NET.conns.filter(c => c !== conn); netChanged(); });
-    conn.on('error', () => {});
+  if (typeof mqtt === 'undefined') { NET.status = 'bad'; NET.err = 'bibliothèque non chargée'; return; }
+  if (!NET.code) NET.code = rnd(5);
+  tryBroker(0);
+}
+function tryBroker(i){
+  const list = brokerList();
+  if (i >= list.length) { NET.status = 'bad'; netChanged(); return; }
+  NET.bi = i; NET.status = 'wait'; netChanged();
+  let settled = false;
+  const c = mqtt.connect(list[i], { clientId: 'host-' + NET.code + '-' + rnd(4), connectTimeout: 8000, reconnectPeriod: 0, clean: true, keepalive: 30 });
+  const fail = e => {
+    if (settled) return; settled = true; clearTimeout(timer);
+    NET.err = String((e && e.message) || e || '').slice(0, 80);
+    try { c.end(true); } catch (x) {}
+    tryBroker(i + 1);
+  };
+  const timer = setTimeout(() => fail('délai dépassé'), 9000);
+  c.on('connect', () => {
+    if (!settled) {
+      settled = true; clearTimeout(timer);
+      NET.client = c; c.options.reconnectPeriod = 2000;
+      c.subscribe([topicBase() + '/answer', topicBase() + '/hello'], { qos: 1 });
+    }
+    if (NET.client === c) { NET.status = 'ok'; broadcast(); netChanged(); }
   });
-  peer.on('disconnected', () => { NET.status = 'wait'; netChanged(); setTimeout(() => { try { peer.reconnect(); } catch (e) {} }, 1500); });
-  peer.on('error', e => {
-    NET.err = e.type || '';
-    if (e.type === 'unavailable-id') { try { peer.destroy(); } catch (x) {} NET.peer = null; openNet(); return; }
-    if (['network', 'server-error', 'socket-error', 'socket-closed', 'browser-incompatible', 'ssl-unavailable'].includes(e.type)) { NET.status = 'bad'; netChanged(); }
+  c.on('error', fail);
+  c.on('close', () => { if (NET.client === c && NET.status === 'ok') { NET.status = 'wait'; netChanged(); } });
+  c.on('message', (topic, buf) => {
+    let d; try { d = JSON.parse(buf.toString()); } catch (e) { return; }
+    onMsg(topic.endsWith('/hello') ? 'hello' : 'answer', d);
   });
 }
 function netChanged(){
   if (S.phase === 'lobby' || S.phase === 'setup') render();
   else { const n = document.getElementById('phones'); if (n) n.textContent = phonesLabel(); }
 }
-function phonesLabel(){ return NET.conns.length + ' téléphone(s) connecté(s)'; }
-function onMsg(conn, d){
+function livePhones(){ const now = Date.now(); return Object.values(NET.phones).filter(p => now - p.seen < 45000); }
+function phoneCount(t){ return livePhones().filter(p => p.team === t).length; }
+function phonesLabel(){ const n = livePhones().length; return n ? n + ' téléphone(s) connecté(s)' : ''; }
+function onMsg(kind, d){
   if (!d || typeof d !== 'object') return;
-  if (d.type === 'join') {
-    const t = Number(d.team);
-    conn.team = (Number.isInteger(t) && t >= 0 && t < S.teams.length) ? t : null;
-    sendState(conn); netChanged();
-  } else if (d.type === 'answer') {
-    const t = conn.team, k = Number(d.k);
-    if (S.phase !== 'question' || t === null || !(k >= 0 && k < 4)) return;
-    if (S.picks[t] || remaining() <= 0) { sendState(conn); return; }
-    S.picks[t] = { k, left: remaining(), phone: true };
-    render();
-  } else if (d.type === 'hello') { sendState(conn); }
+  const pid = String(d.pid || '').slice(0, 40), t = Number(d.team);
+  const team = (Number.isInteger(t) && t >= 0 && t < S.teams.length) ? t : null;
+  if (pid) NET.phones[pid] = { team, seen: Date.now() };
+  if (kind === 'hello') { netChanged(); broadcast(); return; }
+  const k = Number(d.k);
+  if (S.phase !== 'question' || team === null || Number(d.qi) !== S.qi || !(Number.isInteger(k) && k >= 0 && k < 4)) return;
+  if (S.picks[team] || remaining() <= 0) return;
+  S.picks[team] = { k, left: remaining(), phone: true };
+  render();
 }
-function stateFor(conn){
-  const t = conn.team, live = S.phase === 'question' || S.phase === 'reveal';
-  const q = live ? S.qs[S.qi] : null, order = S.teams.length ? ranking() : [];
+function publicState(){
+  const live = S.phase === 'question' || S.phase === 'reveal';
+  const q = live ? S.qs[S.qi] : null;
+  const picks = {}; Object.keys(S.picks).forEach(i => picks[i] = S.picks[i].k);
   return {
-    type: 'state', phase: S.phase, round: ROUNDS[S.round].title + ' · ' + ROUNDS[S.round].sub,
+    v: 1, phase: S.phase, round: ROUNDS[S.round].title + ' · ' + ROUNDS[S.round].sub,
     teams: S.teams.map(x => ({ name: x.name, color: x.color, score: x.score })),
-    team: t, rank: t === null ? null : order.indexOf(t) + 1,
+    order: S.teams.length ? ranking() : [],
     q: q ? { i: S.qi, n: S.qs.length, text: q[0], answers: q[1], double: !!q[4], left: remaining(), seconds: S.seconds } : null,
-    pick: (t !== null && S.picks[t]) ? S.picks[t].k : null,
-    correct: S.phase === 'reveal' ? q[2] : null,
-    gain: (S.phase === 'reveal' && t !== null) ? (S.gains[t] || 0) : null,
-    explain: S.phase === 'reveal' ? (q[3] || '') : ''
+    picks, correct: S.phase === 'reveal' ? q[2] : null,
+    gains: S.phase === 'reveal' ? S.gains : null, explain: S.phase === 'reveal' ? (q[3] || '') : ''
   };
 }
-function sendState(conn){ try { conn.send(stateFor(conn)); } catch (e) {} }
-function broadcast(){ NET.conns.forEach(sendState); }
+function broadcast(){
+  const c = NET.client;
+  if (!c || !c.connected) return;
+  try { c.publish(topicBase() + '/state', JSON.stringify(publicState()), { qos: 1, retain: true }); } catch (e) {}
+}
+setInterval(() => { if (S.phase === 'lobby') netChanged(); }, 10000);
 function qrSvg(text){
   if (typeof qrcode === 'undefined') return '';
   const qr = qrcode(0, 'M'); qr.addData(text); qr.make();
   return qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
 }
 function netLine(){
-  return NET.status === 'ok' ? '<span class="net ok">Prêt : les téléphones peuvent se connecter.</span>'
+  return NET.status === 'ok' ? '<span class="net ok">Connexion des téléphones prête.</span>'
     : NET.status === 'bad' ? `<span class="net bad">Connexion des téléphones indisponible sur ce réseau${NET.err ? ' (' + esc(NET.err) + ')' : ''} : jouez avec les cartons A, B, C, D.</span>`
-    : '<span class="net">Connexion au serveur de mise en relation…</span>';
+    : '<span class="net">Connexion au relais internet…</span>';
 }
 
 function render(){
@@ -292,7 +311,7 @@ function renderSetup(){
     `<button class="round-btn" data-round="${i}" aria-pressed="${S.round===i}"><b>${r.title}</b><span>${r.sub} · ${r.qs.length + (i===2 ? parseCustom(S.custom).length : 0)} questions</span></button>`).join('');
   app.innerHTML = `
     <div class="row"><div><p class="eyebrow">Management de l’innovation</p><h1>Quiz des équipes</h1></div></div>
-    <p class="muted">Projetez cet écran. Les participants scannent le QR code et répondent sur leur téléphone (iPhone ou Android, sans appli). Sans téléphone, l’animateur peut cliquer la réponse de chaque équipe. 1 000 points par bonne réponse, jusqu’à 500 de bonus selon la vitesse, et une question double par manche.</p>
+    <p class="muted">Projetez cet écran. Chaque équipe scanne son propre QR code et répond sur téléphone (iPhone ou Android, sans appli). Sans téléphone, l’animateur peut cliquer la réponse de chaque équipe. 1 000 points par bonne réponse, jusqu’à 500 de bonus selon la vitesse, et une question double par manche.</p>
     <div class="setup-grid">
       <section class="panel">
         <h3>Combien d’équipes ?</h3>
@@ -325,27 +344,19 @@ function start(){
   const base = ROUNDS[S.round].qs.slice();
   S.qs = S.round === 2 ? base.concat(parseCustom(S.custom)) : base;
   S.qi = 0; S.prevOrder = S.teams.map((_, i) => i);
-  NET.conns.forEach(c => { if (c.team !== null && c.team >= S.teams.length) c.team = null; });
   S.phase = 'lobby'; render();
 }
 function renderLobby(){
-  const url = joinUrl();
-  const counts = S.teams.map((t, i) => `<div class="tcount"><i style="background:${t.color}"></i><b>${esc(t.name)}</b><span>${NET.conns.filter(c => c.team === i).length}</span></div>`).join('');
-  const free = NET.conns.filter(c => c.team === null).length;
+  const ok = NET.status === 'ok';
+  const cards = S.teams.map((t, i) => `<div class="qrcard" style="border-top-color:${t.color}">
+      <h3>${esc(t.name)}</h3>
+      ${ok ? `<div class="qr">${qrSvg(joinUrl(i))}</div>` : ''}
+      <p class="muted"><b class="cnt">${phoneCount(i)}</b> téléphone(s) connecté(s)</p></div>`).join('');
   app.innerHTML = `
-    <div><p class="eyebrow">${ROUNDS[S.round].title} · ${ROUNDS[S.round].sub}</p><h2>Scannez pour rejoindre votre équipe</h2></div>
-    <div class="lobby">
-      <section class="panel">
-        ${NET.status === 'ok' ? `<div class="qr">${qrSvg(url)}</div><p class="code">${NET.code}</p><p class="url">${esc(url)}</p>` : netLine()}
-      </section>
-      <section class="panel">
-        <h3>Téléphones par équipe</h3>
-        ${counts}
-        <p class="muted">${free ? free + ' téléphone(s) connecté(s) sans équipe choisie' : 'Chaque joueur choisit son équipe sur son téléphone.'}</p>
-        ${NET.status === 'ok' ? netLine() : ''}
-      </section>
-    </div>
-    <div class="row"><button class="btn ghost" id="back">Retour</button><span class="spacer"></span><button class="btn" id="go">Commencer les questions</button></div>`;
+    <div class="row"><div><p class="eyebrow">${ROUNDS[S.round].title} · ${ROUNDS[S.round].sub}</p><h2>Chaque équipe scanne son QR code</h2></div><span class="spacer"></span>${ok ? `<span class="joinpill">Code de la partie <b>${NET.code}</b></span>` : ''}</div>
+    ${ok ? '' : `<p>${netLine()}</p>`}
+    <div class="qrgrid">${cards}</div>
+    <div class="row">${ok ? netLine() : ''}<span class="spacer"></span><button class="btn ghost" id="back">Retour</button><button class="btn" id="go">Commencer les questions</button></div>`;
   app.querySelector('#back').onclick = () => { S.phase = 'setup'; render(); };
   app.querySelector('#go').onclick = askQuestion;
 }
@@ -368,14 +379,14 @@ function renderQuestion(){
     <div class="topbar">
       <div><p class="eyebrow">${ROUNDS[S.round].title} · question ${S.qi+1} sur ${S.qs.length}</p><div class="progress">${prog}</div></div>
       <span class="spacer"></span>
-      ${NET.status === 'ok' ? `<span class="joinpill">Code <b>${NET.code}</b></span>` : ''}
+      
       ${q[4] ? '<span class="double">Points doublés</span>' : ''}
       <div class="timer" aria-live="off"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="36" fill="none" stroke="var(--line)" stroke-width="8"/><circle id="ring" cx="42" cy="42" r="36" fill="none" stroke="var(--gold)" stroke-width="8" stroke-linecap="round" stroke-dasharray="226.2" stroke-dashoffset="0"/></svg><span class="num" id="tnum">${reveal ? '✓' : Math.ceil(remaining())}</span></div>
     </div>
     <h2>${esc(q[0])}</h2>
     <div class="answers">${ans}</div>
     ${reveal ? `<p class="explain">${esc(q[3] || ('Bonne réponse : ' + LETTERS[q[2]]))}</p>${gains}` : `<div class="inputs">${inputs}</div>`}
-    <div class="row"><span class="muted">${reveal ? '' : answered + ' équipe(s) sur ' + S.teams.length + ' ont répondu'}</span><span class="phone" id="phones">${NET.conns.length ? phonesLabel() : ''}</span><span class="spacer"></span>
+    <div class="row"><span class="muted">${reveal ? '' : answered + ' équipe(s) sur ' + S.teams.length + ' ont répondu'}</span><span class="phone" id="phones">${phonesLabel()}</span><span class="spacer"></span>
       ${reveal ? `<button class="btn" id="next">Voir le classement</button>` : `<button class="btn" id="reveal">Révéler la réponse</button>`}</div>`;
   if (!reveal) {
     app.querySelectorAll('.tin button').forEach(b => b.onclick = () => {
