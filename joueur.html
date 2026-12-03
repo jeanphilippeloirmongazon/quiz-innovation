@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0F1724">
+<title>Quiz des équipes · Joueur</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400..700&family=Inter:wght@400;600&display=swap">
+<style>
+:root {
+  --bg: #0F1724; --panel: #182235; --panel2: #22304A; --line: #2E3D5A;
+  --fg: #F3EFE7; --muted: #A8B3C7; --gold: #F2B544; --good: #3CC48B; --bad: #E2604F;
+  --a: #E8743B; --b: #3D8BD9; --c: #9B6BD3; --d: #2BA88A;
+  --display: 'Space Grotesk', 'Trebuchet MS', Arial, sans-serif;
+  --body: 'Inter', 'Segoe UI', Arial, sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 17px; -webkit-tap-highlight-color: transparent;
+  padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(20px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+.wrap { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; min-height: calc(100dvh - 40px); }
+h1, h2 { font-family: var(--display); margin: 0; text-wrap: balance; }
+h1 { font-size: 30px; line-height: 1.1; }
+h2 { font-size: 22px; line-height: 1.25; }
+p { margin: 0; line-height: 1.45; }
+.muted { color: var(--muted); }
+.eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; border-radius: 14px; }
+button:focus-visible, input:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.top { display: flex; align-items: center; gap: 10px; }
+.chip { display: inline-flex; align-items: center; gap: 8px; background: var(--panel2); border-radius: 999px; padding: 6px 12px; font-weight: 600; font-size: 15px; min-width: 0; }
+.chip i { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.spacer { flex: 1; }
+.timer { font-family: var(--display); font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 2.2em; text-align: right; }
+.timer.low { color: var(--bad); }
+.center { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 16px; text-align: center; }
+.big { font-family: var(--display); font-size: 64px; font-weight: 700; line-height: 1; }
+.teams { display: grid; gap: 10px; }
+.team { padding: 18px; font-size: 20px; font-weight: 700; color: #fff; text-align: left; display: flex; align-items: center; gap: 12px; }
+.team span { margin-left: auto; font-size: 14px; opacity: .85; font-weight: 600; }
+.answers { display: grid; gap: 12px; flex: 1; align-content: start; }
+.ans { display: flex; align-items: center; gap: 14px; padding: 16px; min-height: 76px; font-size: 18px; font-weight: 600; color: #fff; text-align: left; transition: opacity .2s, transform .1s; }
+.ans:active { transform: scale(.98); }
+.ans .l { font-family: var(--display); font-size: 26px; font-weight: 700; width: 46px; height: 46px; display: grid; place-items: center; border-radius: 10px; background: rgba(0,0,0,.22); flex: none; }
+.ans.A { background: var(--a); } .ans.B { background: var(--b); } .ans.C { background: var(--c); } .ans.D { background: var(--d); }
+.ans:disabled { cursor: default; }
+.ans.off { opacity: .28; }
+.ans.mine { box-shadow: 0 0 0 4px var(--fg); }
+.ans.right { box-shadow: 0 0 0 4px var(--good); opacity: 1; }
+.double { align-self: flex-start; background: var(--gold); color: #1B1405; font-weight: 700; padding: 4px 12px; border-radius: 999px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; }
+.verdict { border-radius: 16px; padding: 22px; text-align: center; display: flex; flex-direction: column; gap: 8px; }
+.verdict.ok { background: rgba(60,196,139,.16); border: 2px solid var(--good); }
+.verdict.ko { background: rgba(226,96,79,.14); border: 2px solid var(--bad); }
+.verdict .big { font-size: 40px; }
+.panel { background: var(--panel); border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.btn { background: var(--gold); color: #1B1405; font-weight: 700; padding: 14px 20px; }
+.btn.ghost { background: var(--panel2); color: var(--fg); font-weight: 600; }
+.codein { display: flex; gap: 10px; }
+.codein input { flex: 1; min-width: 0; background: var(--panel2); border: 1px solid var(--line); border-radius: 14px; padding: 14px; font-family: var(--display); font-size: 26px; letter-spacing: .15em; text-transform: uppercase; text-align: center; }
+.link { background: none; color: var(--muted); text-decoration: underline; padding: 8px; font-size: 15px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main class="wrap" id="app" aria-live="polite"></main>
+<script src="lib/peerjs.min.js"></script>
+<script>
+const LETTERS = ['A', 'B', 'C', 'D'];
+const app = document.getElementById('app');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = n => Number(n).toLocaleString('fr-FR');
+const safeColor = c => /^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#556';
+
+let code = (location.hash.slice(1) || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+let peer = null, conn = null, st = null, status = 'idle', deadline = 0, tickId = null, retry = null, lastQ = -1;
+
+function peerOpts(){
+  const p = new URLSearchParams(location.search), h = p.get('peerhost');
+  return h ? { host: h, port: +(p.get('peerport') || 9000), path: '/', secure: false } : {};
+}
+function savedTeam(){ try { const v = localStorage.getItem('quiz-team-' + code); return v === null ? null : +v; } catch (e) { return null; } }
+function saveTeam(t){ try { localStorage.setItem('quiz-team-' + code, String(t)); } catch (e) {} }
+
+function connect(){
+  clearTimeout(retry);
+  if (!code) { status = 'nocode'; render(); return; }
+  if (typeof Peer === 'undefined') { status = 'error'; render(); return; }
+  status = 'connecting'; render();
+  if (!peer || peer.destroyed) {
+    peer = new Peer(peerOpts());
+    peer.on('open', openConn);
+    peer.on('error', e => {
+      if (e.type === 'peer-unavailable') status = 'notfound';
+      else if (status !== 'connected') status = 'error';
+      render(); scheduleRetry();
+    });
+    peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
+  } else if (peer.open) openConn();
+}
+function openConn(){
+  if (conn) { try { conn.close(); } catch (e) {} }
+  conn = peer.connect('quiz-innov-' + code, { reliable: true });
+  conn.on('open', () => {
+    status = 'connected';
+    const t = savedTeam();
+    if (t !== null) conn.send({ type: 'join', team: t }); else conn.send({ type: 'hello' });
+    render();
+  });
+  conn.on('data', d => { if (d && d.type === 'state') onState(d); });
+  conn.on('close', () => { status = 'lost'; render(); scheduleRetry(); });
+  conn.on('error', () => {});
+}
+function scheduleRetry(){ clearTimeout(retry); retry = setTimeout(connect, 3000); }
+
+function onState(d){
+  st = d;
+  if (d.q && (d.phase === 'question')) deadline = Date.now() + d.q.left * 1000;
+  if (d.team !== null && d.team !== undefined) saveTeam(d.team);
+  if (d.q && d.q.i !== lastQ && d.phase === 'question' && navigator.vibrate) { try { navigator.vibrate(60); } catch (e) {} }
+  if (d.q) lastQ = d.q.i;
+  render();
+}
+function left(){ return Math.max(0, (deadline - Date.now()) / 1000); }
+function send(m){ try { conn && conn.open && conn.send(m); } catch (e) {} }
+
+function teamChip(){
+  if (!st || st.team === null || !st.teams[st.team]) return '';
+  const t = st.teams[st.team];
+  return `<span class="chip"><i style="background:${safeColor(t.color)}"></i>${esc(t.name)}</span>`;
+}
+
+function render(){
+  clearInterval(tickId); tickId = null;
+  if (status !== 'connected' || !st) return renderConn();
+  const p = st.phase;
+  if (!st.teams.length || p === 'setup') return screen(`<p class="eyebrow">Quiz des équipes</p><h1>Vous êtes connecté !</h1><p class="muted">L’animateur prépare la partie. Gardez cette page ouverte.</p>`);
+  if (st.team === null || st.team === undefined || !st.teams[st.team]) return renderTeams();
+  if (p === 'lobby') return screen(`<p class="eyebrow">${esc(st.round)}</p><div>${teamChip()}</div><h1>C’est noté !</h1><p class="muted">Regardez l’écran : la première question arrive.</p><button class="link" id="change">Changer d’équipe</button>`, () => {
+    document.getElementById('change').onclick = () => { st.team = null; try { localStorage.removeItem('quiz-team-' + code); } catch (e) {} send({ type: 'join', team: -1 }); render(); };
+  });
+  if (p === 'question' || p === 'reveal') return renderQuestion();
+  if (p === 'board') return screen(`<p class="eyebrow">Classement</p><div>${teamChip()}</div><p class="big">${st.rank}<sup style="font-size:.4em">${st.rank === 1 ? 're' : 'e'}</sup></p><p class="muted">sur ${st.teams.length} équipes · ${fmt(st.teams[st.team].score)} points</p>`);
+  if (p === 'end') return screen(`<p class="eyebrow">Fin de la manche</p><div>${teamChip()}</div><p class="big">${st.rank === 1 ? 'Victoire !' : st.rank + (st.rank === 1 ? 're' : 'e') + ' place'}</p><p class="muted">${fmt(st.teams[st.team].score)} points. Merci d’avoir joué !</p>`);
+  screen('<h1>En attente…</h1>');
+}
+function screen(html, after){ app.innerHTML = `<div class="center">${html}</div>`; if (after) after(); }
+
+function renderConn(){
+  const msg = {
+    idle: 'Connexion…', connecting: 'Connexion à l’écran de la salle…',
+    notfound: 'Aucune partie ne correspond à ce code. Vérifiez le code affiché à l’écran.',
+    error: 'Impossible de se connecter. Vérifiez votre connexion internet ; nouvel essai dans 3 secondes.',
+    lost: 'Connexion perdue. Reconnexion…', nocode: 'Entrez le code affiché à l’écran.', connected: 'Connexion…'
+  }[status] || 'Connexion…';
+  app.innerHTML = `<div class="center">
+    <p class="eyebrow">Quiz des équipes</p><h1>Rejoindre la partie</h1><p class="muted">${msg}</p>
+    <form class="codein" id="f"><input id="code" inputmode="text" autocomplete="off" autocapitalize="characters" maxlength="8" placeholder="CODE" value="${esc(code)}" aria-label="Code de la partie"><button class="btn" type="submit">OK</button></form>
+  </div>`;
+  document.getElementById('f').onsubmit = e => {
+    e.preventDefault();
+    const v = document.getElementById('code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (v) { code = v; history.replaceState(null, '', '#' + code); lastQ = -1; st = null; connect(); }
+  };
+}
+function renderTeams(){
+  app.innerHTML = `<div class="center" style="justify-content:flex-start">
+    <p class="eyebrow">${esc(st.round)}</p><h1>Choisissez votre équipe</h1>
+    <div class="teams">${st.teams.map((t, i) => `<button class="team" data-i="${i}" style="background:${safeColor(t.color)}">${esc(t.name)}</button>`).join('')}</div>
+  </div>`;
+  app.querySelectorAll('.team').forEach(b => b.onclick = () => { send({ type: 'join', team: +b.dataset.i }); });
+}
+function renderQuestion(){
+  const q = st.q, reveal = st.phase === 'reveal', mine = st.pick, over = !reveal && left() <= 0;
+  const ans = q.answers.map((a, k) => {
+    let cls = 'ans ' + LETTERS[k];
+    if (reveal) cls += k === st.correct ? ' right' : ' off';
+    else if (mine !== null) cls += k === mine ? ' mine' : ' off';
+    else if (over) cls += ' off';
+    return `<button class="${cls}" data-k="${k}" ${reveal || mine !== null || over ? 'disabled' : ''}><span class="l">${LETTERS[k]}</span><span>${esc(a)}</span></button>`;
+  }).join('');
+  let foot = '';
+  if (reveal) {
+    const ok = st.gain > 0;
+    foot = `<div class="verdict ${ok ? 'ok' : 'ko'}"><p class="big">${ok ? '+' + fmt(st.gain) : 'Raté'}</p><p>${ok ? 'Bonne réponse !' : (mine === null ? 'Pas de réponse.' : 'La bonne réponse était ' + LETTERS[st.correct] + '.')}</p>${st.explain ? `<p class="muted">${esc(st.explain)}</p>` : ''}</div>`;
+  } else if (mine !== null) foot = `<p class="muted" style="text-align:center">Réponse de votre équipe : <b>${LETTERS[mine]}</b>. Regardez l’écran !</p>`;
+  else if (over) foot = `<p class="muted" style="text-align:center">Temps écoulé.</p>`;
+  app.innerHTML = `
+    <div class="top">${teamChip()}<span class="spacer"></span><span class="muted">${q.i + 1}/${q.n}</span><span class="timer" id="t">${reveal ? '' : Math.ceil(left())}</span></div>
+    ${q.double ? '<span class="double">Points doublés</span>' : ''}
+    <h2>${esc(q.text)}</h2>
+    <div class="answers">${ans}</div>
+    ${foot}`;
+  app.querySelectorAll('.ans:not([disabled])').forEach(b => b.onclick = () => {
+    const k = +b.dataset.k;
+    st.pick = k; send({ type: 'answer', k }); render();
+  });
+  if (!reveal && mine === null && !over) {
+    tickId = setInterval(() => {
+      const el = document.getElementById('t'); if (!el) return;
+      const l = left(); el.textContent = Math.ceil(l); el.classList.toggle('low', l < 5);
+      if (l <= 0) render();
+    }, 200);
+  }
+}
+window.addEventListener('hashchange', () => { const v = location.hash.slice(1).toUpperCase(); if (v && v !== code) { code = v; st = null; connect(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && status !== 'connected') connect(); });
+connect();
+</script>
+</body>
+</html>

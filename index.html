@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Quiz des équipes</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400..700&family=Inter:wght@400;600&display=swap">
+<style>
+/* Layout: one projected stage, a top bar (round, question count, timer ring), content centred in a 1200px column.
+   Single deliberate dark look: the game is projected in a room. */
+:root {
+  --bg: #0F1724;
+  --panel: #182235;
+  --panel2: #22304A;
+  --line: #2E3D5A;
+  --fg: #F3EFE7;
+  --muted: #A8B3C7;
+  --gold: #F2B544;
+  --good: #3CC48B;
+  --bad: #E2604F;
+  --a: #E8743B; --b: #3D8BD9; --c: #9B6BD3; --d: #2BA88A;
+  --display: 'Space Grotesk', 'Trebuchet MS', Arial, sans-serif;
+  --body: 'Inter', 'Segoe UI', Arial, sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 18px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 1200px; margin: 0 auto; padding-block: 24px 48px; display: flex; flex-direction: column; gap: 24px; }
+h1, h2, h3 { font-family: var(--display); margin: 0; text-wrap: balance; }
+h1 { font-size: clamp(36px, 6vw, 72px); line-height: 1.02; }
+h2 { font-size: clamp(26px, 3.6vw, 44px); line-height: 1.12; }
+h3 { font-size: 22px; }
+p { margin: 0; line-height: 1.5; }
+.muted { color: var(--muted); }
+.eyebrow { font-size: 14px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); }
+button { font: inherit; color: inherit; cursor: pointer; border: 0; border-radius: 10px; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.btn { background: var(--gold); color: #1B1405; font-weight: 700; padding: 14px 26px; font-size: 18px; }
+.btn.ghost { background: var(--panel2); color: var(--fg); font-weight: 600; }
+.btn:disabled { opacity: .4; cursor: default; }
+.row { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
+.spacer { flex: 1; }
+.panel { background: var(--panel); border-radius: 16px; padding: 24px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+/* setup */
+.setup-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.stepper { display: flex; align-items: center; gap: 12px; }
+.stepper button { width: 52px; height: 52px; background: var(--panel2); font-size: 28px; font-weight: 700; }
+.stepper output { font-family: var(--display); font-size: 56px; font-weight: 700; min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; }
+.teams { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.team-in { display: flex; align-items: center; gap: 10px; background: var(--panel2); border-radius: 10px; padding: 8px 12px; }
+.team-in .chip { width: 18px; height: 18px; border-radius: 50%; flex: none; }
+.team-in input { flex: 1; min-width: 0; background: transparent; border: 0; color: var(--fg); font: inherit; font-weight: 600; padding: 6px 0; }
+.rounds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.round-btn { background: var(--panel2); padding: 16px; text-align: left; display: flex; flex-direction: column; gap: 6px; border: 2px solid transparent; }
+.round-btn[aria-pressed="true"] { border-color: var(--gold); }
+.round-btn b { font-family: var(--display); font-size: 20px; }
+.round-btn span { color: var(--muted); font-size: 15px; }
+select, textarea { background: var(--panel2); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; font: inherit; padding: 10px 12px; }
+textarea { width: 100%; box-sizing: border-box; min-height: 120px; font-size: 15px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+details summary { cursor: pointer; font-weight: 600; }
+
+/* question */
+.topbar { display: flex; align-items: center; gap: 16px; }
+.progress { display: flex; gap: 6px; flex-wrap: wrap; }
+.progress i { width: 22px; height: 6px; border-radius: 3px; background: var(--line); }
+.progress i.done { background: var(--muted); }
+.progress i.now { background: var(--gold); }
+.timer { position: relative; width: 84px; height: 84px; flex: none; }
+.timer svg { width: 84px; height: 84px; transform: rotate(-90deg); }
+.timer .num { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--display); font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.double { display: inline-block; background: var(--gold); color: #1B1405; font-weight: 700; padding: 6px 14px; border-radius: 999px; font-size: 15px; letter-spacing: .06em; text-transform: uppercase; }
+.answers { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.ans { display: flex; align-items: center; gap: 16px; padding: 20px 22px; border-radius: 14px; font-size: clamp(18px, 2.2vw, 26px); font-weight: 600; color: #fff; min-width: 0; transition: opacity .3s, transform .3s; }
+.ans .l { font-family: var(--display); font-size: 1.4em; font-weight: 700; width: 1.6em; height: 1.6em; display: grid; place-items: center; border-radius: 10px; background: rgba(0,0,0,.22); flex: none; }
+.ans.A { background: var(--a); } .ans.B { background: var(--b); } .ans.C { background: var(--c); } .ans.D { background: var(--d); }
+.ans.dim { opacity: .25; }
+.ans.right { transform: scale(1.02); box-shadow: 0 0 0 4px var(--fg); }
+.ans .who { margin-left: auto; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.ans .who span { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255,255,255,.8); }
+.inputs { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.tin { background: var(--panel2); border-radius: 12px; padding: 10px 12px; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tin .nm { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
+.tin .nm i { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.tin button { width: 40px; height: 40px; font-family: var(--display); font-weight: 700; background: var(--line); color: var(--fg); }
+.tin button[aria-pressed="true"].A { background: var(--a); } .tin button[aria-pressed="true"].B { background: var(--b); }
+.tin button[aria-pressed="true"].C { background: var(--c); } .tin button[aria-pressed="true"].D { background: var(--d); }
+.tin button:disabled { cursor: default; }
+.explain { background: var(--panel); border-left: 6px solid var(--good); border-radius: 12px; padding: 18px 22px; font-size: 20px; }
+.gain { display: flex; gap: 10px; flex-wrap: wrap; }
+.gain span { background: var(--panel2); border-radius: 999px; padding: 6px 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.gain span.ok { color: var(--good); }
+
+/* leaderboard */
+.board { position: relative; }
+.brow { position: absolute; left: 0; right: 0; height: 64px; display: flex; align-items: center; gap: 14px; transition: transform .8s cubic-bezier(.2,.8,.2,1); }
+.brow .rk { width: 40px; font-family: var(--display); font-size: 26px; font-weight: 700; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.brow .bar { height: 48px; border-radius: 10px; display: flex; align-items: center; padding: 0 16px; font-weight: 700; color: #fff; white-space: nowrap; min-width: 0; transition: width .9s cubic-bezier(.2,.8,.2,1); overflow: hidden; }
+.brow .pts { font-family: var(--display); font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* podium */
+.podium { display: flex; align-items: flex-end; justify-content: center; gap: 16px; min-height: 380px; }
+.pod { width: min(240px, 30%); display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.pod .blk { width: 100%; border-radius: 14px 14px 0 0; display: flex; justify-content: center; padding-top: 14px; font-family: var(--display); font-size: 44px; font-weight: 700; color: #fff; transform-origin: bottom; animation: rise 900ms cubic-bezier(.2,.8,.2,1) both; }
+.pod .nm { font-weight: 700; font-size: 20px; text-align: center; }
+.pod .sc { color: var(--muted); font-variant-numeric: tabular-nums; }
+@keyframes rise { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+@media (max-width: 700px) {
+  .setup-grid, .answers, .rounds { grid-template-columns: 1fr; }
+}
+/* lobby */
+.lobby { display: grid; grid-template-columns: minmax(0, 360px) 1fr; gap: 24px; align-items: start; }
+.qr { background: #fff; border-radius: 16px; padding: 14px; line-height: 0; }
+.qr svg { width: 100%; height: auto; }
+.code { font-family: var(--display); font-size: 44px; font-weight: 700; letter-spacing: .12em; text-align: center; }
+.url { font-size: 14px; color: var(--muted); word-break: break-all; text-align: center; }
+.tcount { display: flex; align-items: center; gap: 12px; background: var(--panel2); border-radius: 12px; padding: 12px 16px; }
+.tcount i { width: 16px; height: 16px; border-radius: 50%; flex: none; }
+.tcount b { flex: 1; min-width: 0; }
+.tcount span { font-family: var(--display); font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.net { font-size: 15px; }
+.net.ok { color: var(--good); } .net.bad { color: var(--bad); }
+.joinpill { background: var(--panel2); border-radius: 999px; padding: 6px 14px; font-size: 15px; color: var(--muted); }
+.joinpill b { color: var(--fg); letter-spacing: .1em; }
+.phone { font-size: 13px; color: var(--muted); }
+@media (max-width: 700px) { .lobby { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script src="lib/peerjs.min.js"></script>
+<script src="lib/qrcode.js"></script>
+<script>
+const COLORS = ['#E8743B','#3D8BD9','#9B6BD3','#2BA88A','#D4527E','#C9A227','#5AA9C9','#8C9A3B'];
+const DEFAULT_NAMES = ['Vapeur','Électricité','Silicium','Algorithme','Réseau','Atome','Photon','Quantum'];
+const LETTERS = ['A','B','C','D'];
+
+const ROUNDS = [
+ { title: 'Manche 1', sub: 'De la vapeur à l’IA', qs: [
+  ['Vers quelle période débute la 1re révolution industrielle ?', ['Vers 1650','Vers 1760','Vers 1850','Vers 1900'], 1, 'Elle commence en Angleterre vers 1760, avec la machine à vapeur et la mécanisation du textile.'],
+  ['Quelle innovation est emblématique de la 2e révolution industrielle ?', ['La machine à vapeur','L’électricité','Le transistor','Le smartphone'], 1, 'Électricité, pétrole, chimie et moteur à explosion marquent la période 1870-1914.'],
+  ['En quelle année le transistor est-il inventé aux Bell Labs ?', ['1927','1947','1967','1987'], 1, '1947 : le transistor ouvre la 3e révolution, celle de l’électronique.'],
+  ['Qui a popularisé le concept d’open innovation en 2003 ?', ['Steve Blank','Henry Chesbrough','Clayton Christensen','Peter Drucker'], 1, 'Henry Chesbrough, dans « Open Innovation », Harvard Business School Press, 2003.'],
+  ['Quel centre de recherche a inventé l’interface graphique sans en profiter ?', ['Bell Labs','Xerox PARC','IBM Research','Le CERN'], 1, 'Apple puis Microsoft ont commercialisé les idées nées au Xerox PARC.'],
+  ['Quelle entreprise taïwanaise fabrique l’essentiel des puces d’IA les plus avancées ?', ['Samsung','Intel','TSMC','ASML'], 2, 'TSMC fabrique les puces conçues par Nvidia, AMD ou Apple. C’est un point de dépendance géopolitique majeur.', true],
+  ['ASML, seul fournisseur des machines de lithographie EUV, est une entreprise…', ['néerlandaise','américaine','japonaise','coréenne'], 0, 'ASML est néerlandaise : l’Europe détient un maillon critique de la chaîne des puces.'],
+  ['Comment s’appelle le règlement européen sur l’intelligence artificielle ?', ['Le RGPD','L’AI Act','Le DMA','Le Chips Act'], 1, 'L’AI Act est entré en vigueur en août 2024, avec une application progressive.'],
+  ['Quand ChatGPT a-t-il été lancé auprès du grand public ?', ['Novembre 2020','Novembre 2022','Mars 2024','Janvier 2025'], 1, 'Novembre 2022 : le début de l’IA générative grand public.'],
+  ['Quel mode d’open innovation engage le moins l’entreprise ?', ['L’acquisition','Le corporate venture','La veille et le scouting','Le partenariat commercial'], 2, 'La veille ne coûte presque rien et n’engage pas ; l’acquisition engage le plus.'],
+  ['Que désigne le « POC-washing » ?', ['Multiplier les POC sans jamais déployer','Nettoyer des données','Fusionner deux startups','Financer un POC par subvention'], 0, 'Un POC doit prévoir dès le départ ses critères de succès et son budget de déploiement.'],
+  ['Quelle était la valorisation pré-money d’OpenAI lors de sa levée de novembre 2026 ?', ['85 Md$','300 Md$','1 250 Md$','5 000 Md$'], 2, '1 250 Md$, selon sa directrice financière, alors que l’entreprise reste lourdement déficitaire.']
+ ]},
+ { title: 'Manche 2', sub: 'Startups et financement', qs: [
+  ['Selon Steve Blank, une startup est…', ['Une PME innovante','Une organisation temporaire à la recherche d’un modèle économique répétable et scalable','Une entreprise de moins de 3 ans','Une filiale innovante d’un grand groupe'], 1, 'La startup cherche son modèle ; l’entreprise établie l’exécute.'],
+  ['Comment se finance surtout une startup non rentable ?', ['Par prêt bancaire','Par des levées de fonds propres','Par autofinancement','Par découvert bancaire'], 1, 'Sans profit ni garantie, les banques prêtent peu : les investisseurs achètent des parts du capital.'],
+  ['Dans un bilan, où se trouvent les fonds propres ?', ['À l’actif','Au passif','Dans le compte de résultat','En annexe'], 1, 'Le passif montre qui finance l’entreprise : fonds propres et dettes.'],
+  ['Une levée de fonds de 2 M€ augmente…', ['La trésorerie seulement','Les fonds propres seulement','Les fonds propres et la trésorerie','Le chiffre d’affaires'], 2, '+2 M€ de fonds propres au passif et +2 M€ de trésorerie à l’actif.'],
+  ['1,8 M€ en banque, 150 k€ brûlés par mois : quel est le runway ?', ['6 mois','9 mois','12 mois','18 mois'], 2, '1 800 ÷ 150 = 12 mois avant la panne sèche.'],
+  ['Qu’est-ce qui fait faire faillite à une entreprise ?', ['Une perte comptable','Ne plus avoir de trésorerie pour payer','La dilution des fondateurs','Une baisse de valorisation'], 1, 'On peut perdre de l’argent des années ; on meurt quand on ne peut plus payer.', true],
+  ['Quel est l’ordre habituel des levées ?', ['Seed, série A, série B','Série A, seed, série B','Introduction en Bourse, puis seed','Série B, série A, seed'], 0, 'Chaque tour finance une étape : trouver le marché, industrialiser, accélérer.'],
+  ['Une startup lève 8 M€ pour 25 % du capital. Sa valorisation post-money ?', ['24 M€','32 M€','33 M€','200 M€'], 1, '8 ÷ 0,25 = 32 M€ post-money, soit 24 M€ pré-money.'],
+  ['Les fondateurs cèdent 20 % puis 25 % du capital. Combien leur reste-t-il ?', ['55 %','60 %','75 %','45 %'], 1, '100 × 0,8 × 0,75 = 60 %.'],
+  ['Amazon, fondée en 1994, réalise son premier bénéfice annuel en…', ['1997','2003','2010','2015'], 1, '2003 : 35 M$ de bénéfice, six ans après son entrée en Bourse.'],
+  ['Premier exercice annuel bénéficiaire de Tesla ?', ['2010','2015','2020','2024'], 2, '2020 : 721 M$, aidés par 1,58 Md$ de ventes de crédits réglementaires.'],
+  ['Spotify, fondée en 2006, publie son premier bénéfice annuel pour l’année…', ['2012','2018','2024','Jamais'], 2, '2024, soit 18 ans après sa création.']
+ ]},
+ { title: 'Manche 3', sub: 'Travailler avec les startups', qs: [
+  ['Avant un POC avec une startup, que faut-il fixer en priorité ?', ['La couleur du logo commun','Les critères de succès et le budget de déploiement','Le nombre de réunions','La durée de l’accord de confidentialité'], 1, 'Sans critères ni budget de suite, le POC finit dans un tiroir.'],
+  ['Quel délai de paiement privilégier avec une startup ?', ['30 jours maximum','90 jours','120 jours','À la fin du projet'], 0, 'Sa trésorerie est courte : un retard de paiement peut la mettre en danger.'],
+  ['Qui doit porter un projet avec une startup dans un grand groupe ?', ['Seulement le service innovation','Un sponsor métier opérationnel','Le service achats','Un stagiaire'], 1, 'Le sponsor métier transforme le test en usage réel.'],
+  ['Sur la propriété intellectuelle, quelle est la bonne pratique ?', ['Exiger toute la PI de la startup','Une licence d’usage ou une exclusivité limitée dans le temps','Ne signer aucun contrat','Céder votre propre PI'], 1, 'Prendre toute la PI tue le modèle de la startup et donc la relation.'],
+  ['Une startup a 9 mois de trésorerie et attend une signature depuis 6 mois. Que risque-t-elle ?', ['Rien','Devoir lever ou réduire ses coûts avant d’être payée','Devenir rentable','Doubler sa valorisation'], 1, 'Le temps du grand groupe consomme la trésorerie de la startup.'],
+  ['Que montre le cas Xerox PARC ?', ['Inventer suffit','Sans voie de sortie, les idées enrichissent d’autres entreprises','La R&D interne est inutile','Il faut tout breveter'], 1, 'C’est le cas fondateur de l’open innovation chez Chesbrough.', true],
+  ['Qui finance habituellement les tout premiers pas d’une startup ?', ['Les fonds de pension','Les fondateurs, leurs proches et des business angels','La Bourse','La banque centrale'], 1, 'Love money et business angels, souvent complétés par des aides publiques.'],
+  ['Qu’apporte un territoire à une startup ?', ['Rien','Talents, incubateurs, financements publics et premiers clients','Uniquement des avantages fiscaux','Uniquement des bureaux'], 1, 'Un écosystème local accélère la startup ; la startup attire à son tour des entreprises.']
+ ]}
+];
+
+const STORE_KEY = 'quiz-equipes-custom-v1';
+function loadCustom(){ try { return localStorage.getItem(STORE_KEY) || ''; } catch(e){ return ''; } }
+function saveCustom(v){ try { localStorage.setItem(STORE_KEY, v); } catch(e){} }
+function parseCustom(text){
+  const out = [];
+  text.split('\n').forEach(line => {
+    const p = line.split('|').map(s => s.trim());
+    if (p.length >= 6 && p[0]) {
+      const k = LETTERS.indexOf(p[5].toUpperCase());
+      if (k >= 0) out.push([p[0], p.slice(1,5), k, p[6] || '']);
+    }
+  });
+  return out;
+}
+
+let S = {
+  phase: 'setup', nTeams: 4, names: DEFAULT_NAMES.slice(), round: 0, seconds: 20,
+  custom: loadCustom(), teams: [], qs: [], qi: 0, picks: {}, t0: 0, gains: {}, prevOrder: []
+};
+let timerId = null;
+const app = document.getElementById('app');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt = n => n.toLocaleString('fr-FR');
+
+/* ---------- connexion des téléphones (PeerJS, pair à pair) ---------- */
+const NET = { peer: null, conns: [], code: '', status: 'off' };
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+function peerOpts(){
+  const p = new URLSearchParams(location.search), h = p.get('peerhost');
+  return h ? { host: h, port: +(p.get('peerport') || 9000), path: '/', secure: false } : {};
+}
+function joinUrl(){
+  const base = location.href.replace(/[#?].*$/, '').replace(/index\.html$/, '');
+  return base + 'joueur.html' + location.search + '#' + NET.code;
+}
+function openNet(){
+  if (NET.peer || typeof Peer === 'undefined') { if (typeof Peer === 'undefined') NET.status = 'bad'; return; }
+  NET.code = Array.from({length: 5}, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+  NET.status = 'wait';
+  const peer = new Peer('quiz-innov-' + NET.code, peerOpts());
+  NET.peer = peer;
+  peer.on('open', () => { NET.status = 'ok'; netChanged(); });
+  peer.on('connection', conn => {
+    conn.team = null;
+    conn.on('open', () => { NET.conns.push(conn); sendState(conn); netChanged(); });
+    conn.on('data', d => onMsg(conn, d));
+    conn.on('close', () => { NET.conns = NET.conns.filter(c => c !== conn); netChanged(); });
+    conn.on('error', () => {});
+  });
+  peer.on('disconnected', () => { NET.status = 'wait'; netChanged(); setTimeout(() => { try { peer.reconnect(); } catch (e) {} }, 1500); });
+  peer.on('error', e => {
+    if (e.type === 'unavailable-id') { try { peer.destroy(); } catch (x) {} NET.peer = null; openNet(); return; }
+    if (['network', 'server-error', 'socket-error', 'socket-closed', 'browser-incompatible', 'ssl-unavailable'].includes(e.type)) { NET.status = 'bad'; netChanged(); }
+  });
+}
+function netChanged(){
+  if (S.phase === 'lobby' || S.phase === 'setup') render();
+  else { const n = document.getElementById('phones'); if (n) n.textContent = phonesLabel(); }
+}
+function phonesLabel(){ return NET.conns.length + ' téléphone(s) connecté(s)'; }
+function onMsg(conn, d){
+  if (!d || typeof d !== 'object') return;
+  if (d.type === 'join') {
+    const t = Number(d.team);
+    conn.team = (Number.isInteger(t) && t >= 0 && t < S.teams.length) ? t : null;
+    sendState(conn); netChanged();
+  } else if (d.type === 'answer') {
+    const t = conn.team, k = Number(d.k);
+    if (S.phase !== 'question' || t === null || !(k >= 0 && k < 4)) return;
+    if (S.picks[t] || remaining() <= 0) { sendState(conn); return; }
+    S.picks[t] = { k, left: remaining(), phone: true };
+    render();
+  } else if (d.type === 'hello') { sendState(conn); }
+}
+function stateFor(conn){
+  const t = conn.team, live = S.phase === 'question' || S.phase === 'reveal';
+  const q = live ? S.qs[S.qi] : null, order = S.teams.length ? ranking() : [];
+  return {
+    type: 'state', phase: S.phase, round: ROUNDS[S.round].title + ' · ' + ROUNDS[S.round].sub,
+    teams: S.teams.map(x => ({ name: x.name, color: x.color, score: x.score })),
+    team: t, rank: t === null ? null : order.indexOf(t) + 1,
+    q: q ? { i: S.qi, n: S.qs.length, text: q[0], answers: q[1], double: !!q[4], left: remaining(), seconds: S.seconds } : null,
+    pick: (t !== null && S.picks[t]) ? S.picks[t].k : null,
+    correct: S.phase === 'reveal' ? q[2] : null,
+    gain: (S.phase === 'reveal' && t !== null) ? (S.gains[t] || 0) : null,
+    explain: S.phase === 'reveal' ? (q[3] || '') : ''
+  };
+}
+function sendState(conn){ try { conn.send(stateFor(conn)); } catch (e) {} }
+function broadcast(){ NET.conns.forEach(sendState); }
+function qrSvg(text){
+  if (typeof qrcode === 'undefined') return '';
+  const qr = qrcode(0, 'M'); qr.addData(text); qr.make();
+  return qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
+}
+function netLine(){
+  return NET.status === 'ok' ? '<span class="net ok">Prêt : les téléphones peuvent se connecter.</span>'
+    : NET.status === 'bad' ? '<span class="net bad">Connexion des téléphones indisponible sur ce réseau : jouez avec les cartons A, B, C, D.</span>'
+    : '<span class="net">Connexion en cours…</span>';
+}
+
+function render(){
+  clearInterval(timerId); timerId = null;
+  ({setup: renderSetup, lobby: renderLobby, question: renderQuestion, reveal: renderQuestion, board: renderBoard, end: renderEnd})[S.phase]();
+  broadcast();
+}
+
+function renderSetup(){
+  const teamInputs = Array.from({length: S.nTeams}, (_, i) =>
+    `<label class="team-in"><span class="chip" style="background:${COLORS[i]}"></span><input id="team-${i}" value="${esc(S.names[i])}" aria-label="Nom de l’équipe ${i+1}"></label>`).join('');
+  const rounds = ROUNDS.map((r, i) =>
+    `<button class="round-btn" data-round="${i}" aria-pressed="${S.round===i}"><b>${r.title}</b><span>${r.sub} · ${r.qs.length + (i===2 ? parseCustom(S.custom).length : 0)} questions</span></button>`).join('');
+  app.innerHTML = `
+    <div class="row"><div><p class="eyebrow">Management de l’innovation</p><h1>Quiz des équipes</h1></div></div>
+    <p class="muted">Projetez cet écran. Les participants scannent le QR code et répondent sur leur téléphone (iPhone ou Android, sans appli). Sans téléphone, l’animateur peut cliquer la réponse de chaque équipe. 1 000 points par bonne réponse, jusqu’à 500 de bonus selon la vitesse, et une question double par manche.</p>
+    <div class="setup-grid">
+      <section class="panel">
+        <h3>Combien d’équipes ?</h3>
+        <div class="stepper"><button id="minus" aria-label="Une équipe de moins">−</button><output id="nt">${S.nTeams}</output><button id="plus" aria-label="Une équipe de plus">+</button><span class="muted">de 2 à 8</span></div>
+        <div class="teams">${teamInputs}</div>
+      </section>
+      <section class="panel">
+        <h3>Quelle manche ?</h3>
+        <div class="rounds">${rounds}</div>
+        <label class="row"><span>Temps par question</span><select id="secs">${[10,20,30,45].map(s=>`<option value="${s}" ${s===S.seconds?'selected':''}>${s} s</option>`).join('')}</select></label>
+        <details><summary>Ajouter des questions sur la startup invitée (manche 3)</summary>
+          <p class="muted" style="margin:10px 0">Une question par ligne : question | A | B | C | D | bonne lettre | explication (facultative). Elles restent dans ce navigateur.</p>
+          <textarea id="custom" placeholder="En quelle année la startup a-t-elle été créée ? | 2015 | 2018 | 2020 | 2022 | B | Créée en 2018 à Lyon.">${esc(S.custom)}</textarea>
+        </details>
+      </section>
+    </div>
+    <div class="row"><span class="spacer"></span><button class="btn" id="start">Lancer la manche</button></div>`;
+  app.querySelector('#minus').onclick = () => { readNames(); S.nTeams = Math.max(2, S.nTeams-1); render(); };
+  app.querySelector('#plus').onclick = () => { readNames(); S.nTeams = Math.min(8, S.nTeams+1); render(); };
+  app.querySelectorAll('.round-btn').forEach(b => b.onclick = () => { readNames(); S.round = +b.dataset.round; render(); });
+  app.querySelector('#secs').onchange = e => S.seconds = +e.target.value;
+  app.querySelector('#custom').oninput = e => { S.custom = e.target.value; saveCustom(S.custom); };
+  app.querySelector('#start').onclick = start;
+}
+function readNames(){ for (let i=0;i<S.nTeams;i++){ const el = document.getElementById('team-'+i); if (el) S.names[i] = el.value.trim() || DEFAULT_NAMES[i]; } }
+
+function start(){
+  readNames();
+  S.teams = Array.from({length: S.nTeams}, (_, i) => ({name: S.names[i], color: COLORS[i], score: 0}));
+  const base = ROUNDS[S.round].qs.slice();
+  S.qs = S.round === 2 ? base.concat(parseCustom(S.custom)) : base;
+  S.qi = 0; S.prevOrder = S.teams.map((_, i) => i);
+  NET.conns.forEach(c => { if (c.team !== null && c.team >= S.teams.length) c.team = null; });
+  S.phase = 'lobby'; render();
+}
+function renderLobby(){
+  const url = joinUrl();
+  const counts = S.teams.map((t, i) => `<div class="tcount"><i style="background:${t.color}"></i><b>${esc(t.name)}</b><span>${NET.conns.filter(c => c.team === i).length}</span></div>`).join('');
+  const free = NET.conns.filter(c => c.team === null).length;
+  app.innerHTML = `
+    <div><p class="eyebrow">${ROUNDS[S.round].title} · ${ROUNDS[S.round].sub}</p><h2>Scannez pour rejoindre votre équipe</h2></div>
+    <div class="lobby">
+      <section class="panel">
+        ${NET.status === 'ok' ? `<div class="qr">${qrSvg(url)}</div><p class="code">${NET.code}</p><p class="url">${esc(url)}</p>` : netLine()}
+      </section>
+      <section class="panel">
+        <h3>Téléphones par équipe</h3>
+        ${counts}
+        <p class="muted">${free ? free + ' téléphone(s) connecté(s) sans équipe choisie' : 'Chaque joueur choisit son équipe sur son téléphone.'}</p>
+        ${NET.status === 'ok' ? netLine() : ''}
+      </section>
+    </div>
+    <div class="row"><button class="btn ghost" id="back">Retour</button><span class="spacer"></span><button class="btn" id="go">Commencer les questions</button></div>`;
+  app.querySelector('#back').onclick = () => { S.phase = 'setup'; render(); };
+  app.querySelector('#go').onclick = askQuestion;
+}
+function askQuestion(){ S.phase = 'question'; S.picks = {}; S.gains = {}; S.t0 = Date.now(); render(); }
+
+function remaining(){ return Math.max(0, S.seconds - (Date.now() - S.t0)/1000); }
+
+function renderQuestion(){
+  const q = S.qs[S.qi], reveal = S.phase === 'reveal';
+  const prog = S.qs.map((_, i) => `<i class="${i<S.qi?'done':i===S.qi?'now':''}"></i>`).join('');
+  const ans = q[1].map((a, k) => {
+    const who = reveal ? S.teams.map((t, i) => S.picks[i] && S.picks[i].k === k ? `<span style="background:${t.color}" title="${esc(t.name)}"></span>` : '').join('') : '';
+    return `<div class="ans ${LETTERS[k]} ${reveal ? (k===q[2] ? 'right' : 'dim') : ''}"><span class="l">${LETTERS[k]}</span><span>${esc(a)}</span><span class="who">${who}</span></div>`;
+  }).join('');
+  const inputs = S.teams.map((t, i) => `<div class="tin"><span class="nm"><i style="background:${t.color}"></i>${esc(t.name)}</span>${LETTERS.map((L, k) =>
+    `<button class="${L}" data-t="${i}" data-k="${k}" aria-pressed="${!!(S.picks[i] && S.picks[i].k===k)}" ${reveal?'disabled':''} aria-label="${esc(t.name)} répond ${L}">${L}</button>`).join('')}</div>`).join('');
+  const gains = reveal ? `<div class="gain">${S.teams.map((t, i) => `<span class="${S.gains[i]?'ok':''}" style="border-left:6px solid ${t.color}">${esc(t.name)} : ${S.gains[i] ? '+' + fmt(S.gains[i]) : '0'}</span>`).join('')}</div>` : '';
+  const answered = Object.keys(S.picks).length;
+  app.innerHTML = `
+    <div class="topbar">
+      <div><p class="eyebrow">${ROUNDS[S.round].title} · question ${S.qi+1} sur ${S.qs.length}</p><div class="progress">${prog}</div></div>
+      <span class="spacer"></span>
+      ${NET.status === 'ok' ? `<span class="joinpill">Code <b>${NET.code}</b></span>` : ''}
+      ${q[4] ? '<span class="double">Points doublés</span>' : ''}
+      <div class="timer" aria-live="off"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="36" fill="none" stroke="var(--line)" stroke-width="8"/><circle id="ring" cx="42" cy="42" r="36" fill="none" stroke="var(--gold)" stroke-width="8" stroke-linecap="round" stroke-dasharray="226.2" stroke-dashoffset="0"/></svg><span class="num" id="tnum">${reveal ? '✓' : Math.ceil(remaining())}</span></div>
+    </div>
+    <h2>${esc(q[0])}</h2>
+    <div class="answers">${ans}</div>
+    ${reveal ? `<p class="explain">${esc(q[3] || ('Bonne réponse : ' + LETTERS[q[2]]))}</p>${gains}` : `<div class="inputs">${inputs}</div>`}
+    <div class="row"><span class="muted">${reveal ? '' : answered + ' équipe(s) sur ' + S.teams.length + ' ont répondu'}</span><span class="phone" id="phones">${NET.conns.length ? phonesLabel() : ''}</span><span class="spacer"></span>
+      ${reveal ? `<button class="btn" id="next">Voir le classement</button>` : `<button class="btn" id="reveal">Révéler la réponse</button>`}</div>`;
+  if (!reveal) {
+    app.querySelectorAll('.tin button').forEach(b => b.onclick = () => {
+      const i = +b.dataset.t, k = +b.dataset.k;
+      S.picks[i] = {k, left: remaining()};
+      renderQuestion();
+    });
+    app.querySelector('#reveal').onclick = doReveal;
+    tick(); timerId = setInterval(tick, 100);
+  } else {
+    app.querySelector('#next').onclick = () => { S.phase = 'board'; render(); };
+  }
+}
+function tick(){
+  const left = remaining(), ring = document.getElementById('ring'), num = document.getElementById('tnum');
+  if (!ring) return;
+  ring.setAttribute('stroke-dashoffset', (226.2 * (1 - left / S.seconds)).toFixed(1));
+  ring.setAttribute('stroke', left < 5 ? 'var(--bad)' : 'var(--gold)');
+  num.textContent = Math.ceil(left);
+  if (left <= 0) { clearInterval(timerId); timerId = null; }
+}
+function doReveal(){
+  const q = S.qs[S.qi];
+  S.prevOrder = ranking();
+  S.teams.forEach((t, i) => {
+    const p = S.picks[i];
+    let g = 0;
+    if (p && p.k === q[2]) g = (1000 + Math.round(500 * p.left / S.seconds)) * (q[4] ? 2 : 1);
+    S.gains[i] = g; t.score += g;
+  });
+  S.phase = 'reveal'; render();
+}
+function ranking(){ return S.teams.map((_, i) => i).sort((a, b) => S.teams[b].score - S.teams[a].score || a - b); }
+
+function renderBoard(){
+  const order = ranking(), max = Math.max(1, ...S.teams.map(t => t.score)), H = 76;
+  const last = S.qi === S.qs.length - 1;
+  const rows = S.teams.map((t, i) => {
+    const from = S.prevOrder.indexOf(i), to = order.indexOf(i);
+    return `<div class="brow" data-i="${i}" style="transform:translateY(${from*H}px)"><span class="rk">${to+1}</span><div class="bar" style="background:${t.color}; width:0%">${esc(t.name)}</div><span class="pts" data-to="${t.score}" data-from="${t.score - (S.gains[i]||0)}">${fmt(t.score - (S.gains[i]||0))}</span></div>`;
+  }).join('');
+  app.innerHTML = `
+    <div class="topbar"><div><p class="eyebrow">${ROUNDS[S.round].title} · après la question ${S.qi+1}</p><h2>Classement</h2></div></div>
+    <div class="board" style="height:${S.teams.length*H}px">${rows}</div>
+    <div class="row"><span class="spacer"></span><button class="btn" id="next">${last ? 'Voir le podium' : 'Question suivante'}</button></div>`;
+  const rowsEl = app.querySelectorAll('.brow');
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    rowsEl.forEach(r => {
+      const i = +r.dataset.i, t = S.teams[i];
+      r.style.transform = `translateY(${order.indexOf(i)*H}px)`;
+      r.querySelector('.bar').style.width = `calc(${Math.max(14, 70 * t.score / max)}% )`;
+    });
+    countUp();
+  }));
+  app.querySelector('#next').onclick = () => {
+    if (last) { S.phase = 'end'; render(); }
+    else { S.qi++; askQuestion(); }
+  };
+}
+function countUp(){
+  const els = app.querySelectorAll('.pts'), t0 = performance.now(), dur = 900;
+  const step = now => {
+    const f = Math.min(1, (now - t0) / dur);
+    els.forEach(e => { const a = +e.dataset.from, b = +e.dataset.to; e.textContent = fmt(Math.round(a + (b - a) * f)); });
+    if (f < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function renderEnd(){
+  const order = ranking();
+  const podiumOrder = [order[1], order[0], order[2]].filter(i => i !== undefined);
+  const heights = {0: 300, 1: 220, 2: 160};
+  const pods = podiumOrder.map(i => {
+    const rank = order.indexOf(i), t = S.teams[i];
+    return `<div class="pod"><span class="nm">${esc(t.name)}</span><span class="sc">${fmt(t.score)} pts</span><div class="blk" style="height:${heights[rank]}px; background:${t.color}; animation-delay:${(2-rank)*300}ms">${rank+1}</div></div>`;
+  }).join('');
+  const rest = order.slice(3).map((i, n) => `<span class="gain"><span>${n+4}. ${esc(S.teams[i].name)} · ${fmt(S.teams[i].score)} pts</span></span>`).join('');
+  app.innerHTML = `
+    <div><p class="eyebrow">${ROUNDS[S.round].title} · terminé</p><h1>Bravo, ${esc(S.teams[order[0]].name)} !</h1></div>
+    <div class="podium">${pods}</div>
+    ${rest ? `<div class="row">${rest}</div>` : ''}
+    <div class="row"><span class="spacer"></span><button class="btn ghost" id="again">Rejouer cette manche</button><button class="btn" id="home">Retour à l’accueil</button></div>`;
+  app.querySelector('#again').onclick = start;
+  app.querySelector('#home').onclick = () => { S.phase = 'setup'; render(); };
+}
+
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input, textarea, select')) return;
+  if (e.key === ' ' || e.key === 'Enter') {
+    const b = app.querySelector('#reveal, #next');
+    if (b) { e.preventDefault(); b.click(); }
+  }
+});
+
+function boot(){ render(); }
+openNet();
+boot({});
+</script>
+</body>
+</html>
