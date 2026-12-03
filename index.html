@@ -207,10 +207,10 @@ const fmt = n => n.toLocaleString('fr-FR');
 
 /* ---------- connexion des téléphones (relais MQTT par internet, port sécurisé) ---------- */
 const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
-const NET = { client: null, code: '', status: 'off', bi: 0, err: '', phones: {} };
+const NET = { clients: null, up: [], seq: 0, code: '', status: 'off', bi: 0, err: '', phones: {} };
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const rnd = n => Array.from({length: n}, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
-function brokerList(){ const b = new URLSearchParams(location.search).get('broker'); return b ? [b] : BROKERS; }
+function brokerList(){ const b = new URLSearchParams(location.search).get('broker'); return b ? b.split(',') : BROKERS; }
 function topicBase(){ return 'quiz-innov-jplm/' + NET.code; }
 function joinUrl(team){
   const base = location.href.replace(/[#?].*$/, '').replace(/index\.html$/, '');
@@ -219,35 +219,31 @@ function joinUrl(team){
 function openNet(){
   if (!NET.code) NET.code = rnd(5);
   if (typeof mqtt === 'undefined') { NET.status = 'bad'; NET.err = 'bibliothèque non chargée'; return; }
-  tryBroker(0);
-}
-function tryBroker(i){
-  const list = brokerList();
-  if (i >= list.length) { NET.status = 'bad'; netChanged(); setTimeout(() => { if (NET.status === 'bad') tryBroker(0); }, 5000); return; }
-  NET.bi = i; if (NET.status !== 'bad') NET.status = 'wait'; netChanged();
-  let settled = false;
-  const c = mqtt.connect(list[i], { clientId: 'host-' + NET.code + '-' + rnd(4), connectTimeout: 8000, reconnectPeriod: 0, clean: true, keepalive: 30 });
-  const fail = e => {
-    if (settled) return; settled = true; clearTimeout(timer);
-    NET.err = String((e && e.message) || e || '').slice(0, 80);
-    try { c.end(true); } catch (x) {}
-    tryBroker(i + 1);
-  };
-  const timer = setTimeout(() => fail('délai dépassé'), 9000);
-  c.on('connect', () => {
-    if (!settled) {
-      settled = true; clearTimeout(timer);
-      NET.client = c; c.options.reconnectPeriod = 2000;
+  NET.clients = []; NET.up = [];
+  NET.status = 'wait';
+  brokerList().forEach((url, i) => {
+    const c = mqtt.connect(url, { clientId: 'host-' + NET.code + '-' + rnd(4), connectTimeout: 8000, reconnectPeriod: 3000, clean: true, keepalive: 30 });
+    NET.clients[i] = c; NET.up[i] = false;
+    c.on('connect', () => {
+      NET.up[i] = true;
       c.subscribe([topicBase() + '/answer', topicBase() + '/hello'], { qos: 1 });
-    }
-    if (NET.client === c) { NET.status = 'ok'; broadcast(); netChanged(); }
+      netUpdate(); broadcast();
+    });
+    c.on('close', () => { if (NET.up[i]) { NET.up[i] = false; netUpdate(); } });
+    c.on('error', e => { NET.err = String((e && e.message) || e || '').slice(0, 80); });
+    c.on('message', (topic, buf) => {
+      let d; try { d = JSON.parse(buf.toString()); } catch (e) { return; }
+      onMsg(topic.endsWith('/hello') ? 'hello' : 'answer', d);
+    });
   });
-  c.on('error', fail);
-  c.on('close', () => { if (NET.client === c && NET.status === 'ok') { NET.status = 'wait'; netChanged(); } });
-  c.on('message', (topic, buf) => {
-    let d; try { d = JSON.parse(buf.toString()); } catch (e) { return; }
-    onMsg(topic.endsWith('/hello') ? 'hello' : 'answer', d);
-  });
+  setTimeout(() => { if (NET.status !== 'ok') { NET.status = 'bad'; netChanged(); } }, 12000);
+}
+function netUpdate(){
+  const first = NET.up.indexOf(true);
+  const was = NET.status, wasBi = NET.bi;
+  if (first >= 0) { NET.status = 'ok'; NET.bi = first; }
+  else if (NET.status === 'ok') NET.status = 'wait';
+  if (was !== NET.status || wasBi !== NET.bi) netChanged();
 }
 function netChanged(){
   if (S.phase === 'lobby' || S.phase === 'setup') render();
@@ -282,9 +278,10 @@ function publicState(){
   };
 }
 function broadcast(){
-  const c = NET.client;
-  if (!c || !c.connected) return;
-  try { c.publish(topicBase() + '/state', JSON.stringify(publicState()), { qos: 1, retain: true }); } catch (e) {}
+  if (!NET.clients) return;
+  NET.seq = (NET.seq || 0) + 1;
+  const msg = JSON.stringify(Object.assign(publicState(), { seq: NET.seq, t: Date.now() }));
+  NET.clients.forEach(c => { if (c && c.connected) { try { c.publish(topicBase() + '/state', msg, { qos: 1, retain: true }); } catch (e) {} } });
 }
 setInterval(() => { if (S.phase === 'lobby') netChanged(); }, 10000);
 function qrSvg(text){
@@ -293,7 +290,7 @@ function qrSvg(text){
   return qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
 }
 function netLine(){
-  return NET.status === 'ok' ? '<span class="net ok">Connexion des téléphones prête.</span>'
+  return NET.status === 'ok' ? `<span class="net ok">Connexion des téléphones prête (relais ${NET.up.filter(Boolean).length}/${NET.up.length}).</span>`
     : NET.status === 'bad' ? `<span class="net bad">Connexion des téléphones indisponible sur ce réseau${NET.err ? ' (' + esc(NET.err) + ')' : ''} : jouez avec les cartons A, B, C, D.</span>`
     : '<span class="net">Connexion au relais internet…</span>';
 }

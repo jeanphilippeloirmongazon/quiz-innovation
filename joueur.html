@@ -98,39 +98,47 @@ function initTeam(){
   else { const v = store('quiz-team-' + code); myTeam = v === null ? null : +v; }
 }
 
+let clients = [], up = [];
+function brokerUrls(){
+  const b = new URLSearchParams(location.search).get('broker');
+  const list = b ? b.split(',') : BROKERS, k = bi < list.length ? bi : 0;
+  return [list[k]].concat(list.filter((_, i) => i !== k));
+}
+function relayDiag(){ const n = up.filter(Boolean).length; diag.server = n ? n + '/' + up.length + ' connecté(s)' : 'en cours'; }
 function connect(){
   clearTimeout(waitTimer);
-  if (client) { try { client.end(true); } catch (e) {} client = null; }
+  clients.forEach(c => { try { c.end(true); } catch (e) {} }); clients = []; up = []; client = null;
   if (!code) { status = 'nocode'; render(); return; }
   if (typeof mqtt === 'undefined') { status = 'error'; diag.err = 'bibliothèque non chargée'; render(); return; }
   initTeam();
   status = 'connecting'; diag.server = 'en cours'; diag.game = 'attente'; diag.err = ''; render();
-  const c = mqtt.connect(brokerUrl(), { clientId: 'p-' + pid + '-' + rnd(4), connectTimeout: 8000, reconnectPeriod: 2500, clean: true, keepalive: 30 });
-  client = c;
-  c.on('connect', () => {
-    if (client !== c) return;
-    diag.server = 'connecté';
-    c.subscribe(topicBase() + '/state', { qos: 1 });
-    hello();
-    if (!st) {
-      diag.game = 'recherche';
-      clearTimeout(waitTimer);
-      waitTimer = setTimeout(() => { if (!st && client === c) { status = 'notfound'; diag.game = 'introuvable'; render(); } }, 8000);
-    }
-    render();
+  brokerUrls().forEach((url, i) => {
+    const c = mqtt.connect(url, { clientId: 'p-' + pid + '-' + rnd(4), connectTimeout: 8000, reconnectPeriod: 2500, clean: true, keepalive: 30 });
+    clients[i] = c; up[i] = false;
+    c.on('connect', () => {
+      up[i] = true; client = c; relayDiag();
+      c.subscribe(topicBase() + '/state', { qos: 1 });
+      sendOn(c, 'hello', { team: myTeam });
+      if (!st) {
+        diag.game = 'recherche';
+        clearTimeout(waitTimer);
+        waitTimer = setTimeout(() => { if (!st) { status = 'notfound'; diag.game = 'en attente de l’écran'; render(); } }, 12000);
+        if (status !== 'notfound') status = 'connecting';
+      }
+      render();
+    });
+    c.on('message', (topic, buf) => {
+      let d; try { d = JSON.parse(buf.toString()); } catch (e) { return; }
+      if (d && d.v === 1 && (!st || !st.t || !d.t || d.t >= st.t)) onState(d);
+    });
+    c.on('error', e => { diag.err = String((e && e.message) || e).slice(0, 80); render(); });
+    c.on('close', () => { if (up[i]) { up[i] = false; relayDiag(); render(); } });
   });
-  c.on('message', (topic, buf) => {
-    let d; try { d = JSON.parse(buf.toString()); } catch (e) { return; }
-    if (d && d.v === 1) onState(d);
-  });
-  c.on('error', e => { diag.err = String((e && e.message) || e).slice(0, 80); if (!st) { status = 'error'; diag.server = 'échec'; } render(); });
-  c.on('offline', () => { if (client === c) { diag.server = 'hors ligne'; if (!st) status = 'error'; render(); } });
+  setTimeout(() => { if (!up.some(Boolean) && !st) { status = 'error'; diag.server = 'échec'; render(); } }, 15000);
 }
 function hello(){ send('hello', { team: myTeam }); }
-function send(kind, obj){
-  if (!client || !client.connected) return;
-  try { client.publish(topicBase() + '/' + kind, JSON.stringify(Object.assign({ pid }, obj)), { qos: 1 }); } catch (e) {}
-}
+function sendOn(c, kind, obj){ try { c.publish(topicBase() + '/' + kind, JSON.stringify(Object.assign({ pid }, obj)), { qos: 1 }); } catch (e) {} }
+function send(kind, obj){ clients.forEach(c => { if (c && c.connected) sendOn(c, kind, obj); }); }
 clearInterval(helloTimer); helloTimer = setInterval(hello, 15000);
 
 function onState(d){
@@ -177,7 +185,7 @@ function screen(html, after){ app.innerHTML = `<div class="center">${html}</div>
 function renderConn(){
   const msg = {
     idle: 'Connexion…', connecting: 'Connexion en cours…',
-    notfound: 'Connecté, mais aucune partie active avec ce code. Vérifiez que l’écran de la salle affiche bien les QR codes, puis rescannez.',
+    notfound: 'Connecté au relais, en attente de l’écran de la salle… Vérifiez que l’écran affiche bien la page des QR codes avec « Connexion des téléphones prête ». La partie apparaîtra ici dès que l’écran sera connecté.',
     error: 'Impossible de joindre le relais internet. Vérifiez la connexion du téléphone (Wi-Fi ou 4G) ; nouvel essai automatique.',
     nocode: 'Scannez le QR code de votre équipe, ou entrez le code affiché à l’écran.'
   }[status] || 'Connexion…';
@@ -235,7 +243,7 @@ function renderQuestion(){
   }
 }
 window.addEventListener('hashchange', () => { const old = code; parseHash(); if (code && code !== old) { st = null; connect(); } });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && client && !client.connected) { try { client.reconnect(); } catch (e) {} } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) clients.forEach(c => { if (c && !c.connected) { try { c.reconnect(); } catch (e) {} } }); });
 connect();
 </script>
 </body>
