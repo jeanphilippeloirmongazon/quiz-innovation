@@ -217,14 +217,14 @@ function joinUrl(team){
   return base + 'joueur.html' + location.search + '#' + NET.code + '.' + team + '.' + NET.bi;
 }
 function openNet(){
-  if (typeof mqtt === 'undefined') { NET.status = 'bad'; NET.err = 'bibliothèque non chargée'; return; }
   if (!NET.code) NET.code = rnd(5);
+  if (typeof mqtt === 'undefined') { NET.status = 'bad'; NET.err = 'bibliothèque non chargée'; return; }
   tryBroker(0);
 }
 function tryBroker(i){
   const list = brokerList();
-  if (i >= list.length) { NET.status = 'bad'; netChanged(); return; }
-  NET.bi = i; NET.status = 'wait'; netChanged();
+  if (i >= list.length) { NET.status = 'bad'; netChanged(); setTimeout(() => { if (NET.status === 'bad') tryBroker(0); }, 5000); return; }
+  NET.bi = i; if (NET.status !== 'bad') NET.status = 'wait'; netChanged();
   let settled = false;
   const c = mqtt.connect(list[i], { clientId: 'host-' + NET.code + '-' + rnd(4), connectTimeout: 8000, reconnectPeriod: 0, clean: true, keepalive: 30 });
   const fail = e => {
@@ -350,10 +350,10 @@ function renderLobby(){
   const ok = NET.status === 'ok';
   const cards = S.teams.map((t, i) => `<div class="qrcard" style="border-top-color:${t.color}">
       <h3>${esc(t.name)}</h3>
-      ${ok ? `<div class="qr">${qrSvg(joinUrl(i))}</div>` : ''}
+      <div class="qr"${ok ? '' : ' style="opacity:.35"'}>${qrSvg(joinUrl(i)) || '<p style="line-height:1.4;color:#14213D">QR code indisponible (bibliothèque non chargée)</p>'}</div>
       <p class="muted"><b class="cnt">${phoneCount(i)}</b> téléphone(s) connecté(s)</p></div>`).join('');
   app.innerHTML = `
-    <div class="row"><div><p class="eyebrow">${ROUNDS[S.round].title} · ${ROUNDS[S.round].sub}</p><h2>Chaque équipe scanne son QR code</h2></div><span class="spacer"></span>${ok ? `<span class="joinpill">Code de la partie <b>${NET.code}</b></span>` : ''}</div>
+    <div class="row"><div><p class="eyebrow">${ROUNDS[S.round].title} · ${ROUNDS[S.round].sub}</p><h2>Chaque équipe scanne son QR code</h2></div><span class="spacer"></span><span class="joinpill">Code de la partie <b>${NET.code}</b></span></div>
     ${ok ? '' : `<p>${netLine()}</p>`}
     <div class="qrgrid">${cards}</div>
     <div class="row">${ok ? netLine() : ''}<span class="spacer"></span><button class="btn ghost" id="back">Retour</button><button class="btn" id="go">Commencer les questions</button></div>`;
