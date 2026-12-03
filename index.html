@@ -135,6 +135,9 @@ details summary { cursor: pointer; font-weight: 600; }
 <div class="wrap" id="app"></div>
 <script src="lib/mqtt.min.js"></script>
 <script src="lib/qrcode.js"></script>
+<script src="lib/firebase-app-compat.js"></script>
+<script src="lib/firebase-database-compat.js"></script>
+<script src="config.js"></script>
 <script>
 const COLORS = ['#E8743B','#3D8BD9','#9B6BD3','#2BA88A','#D4527E','#C9A227','#5AA9C9','#8C9A3B'];
 const DEFAULT_NAMES = ['Vapeur','Électricité','Silicium','Algorithme','Réseau','Atome','Photon','Quantum'];
@@ -222,7 +225,8 @@ function openNet(){
     NET.code = /^[A-Z0-9]{5}$/.test(c) ? c : rnd(5);
     try { localStorage.setItem('quiz-host-code', NET.code); } catch (e) {}
   }
-  if (typeof mqtt === 'undefined') { NET.status = 'bad'; NET.err = 'bibliothèque non chargée'; return; }
+  openFirebase();
+  if (typeof mqtt === 'undefined') { NET.err = 'bibliothèque non chargée'; if (!NET.fbUp) NET.status = 'bad'; return; }
   NET.clients = []; NET.up = [];
   NET.status = 'wait';
   brokerList().forEach((url, i) => {
@@ -242,10 +246,25 @@ function openNet(){
   });
   setTimeout(() => { if (NET.status !== 'ok') { NET.status = 'bad'; netChanged(); } }, 12000);
 }
+function openFirebase(){
+  if (!window.QUIZ_FIREBASE || typeof firebase === 'undefined') return;
+  try {
+    const app = firebase.apps.length ? firebase.app() : firebase.initializeApp(window.QUIZ_FIREBASE);
+    const db = firebase.database(app);
+    NET.fb = db.ref('quiz/' + NET.code);
+    db.ref('.info/connected').on('value', s => { NET.fbUp = !!s.val(); if (NET.fbUp) broadcast(); netUpdate(); });
+    NET.fb.child('answers').on('child_added', s => onMsg('answer', s.val()));
+    const hi = s => onMsg('hello', s.val());
+    NET.fb.child('hello').on('child_added', hi);
+    NET.fb.child('hello').on('child_changed', hi);
+  } catch (e) { NET.err = 'Firebase : ' + String(e && e.message || e).slice(0, 60); }
+}
+function relayCount(){ return NET.up.filter(Boolean).length + (NET.fbUp ? 1 : 0); }
+function relayTotal(){ return NET.up.length + (NET.fb ? 1 : 0); }
 function netUpdate(){
   const first = NET.up.indexOf(true);
   const was = NET.status, wasBi = NET.bi;
-  if (first >= 0) { NET.status = 'ok'; NET.bi = first; }
+  if (first >= 0 || NET.fbUp) { NET.status = 'ok'; if (first >= 0) NET.bi = first; }
   else if (NET.status === 'ok') NET.status = 'wait';
   if (was !== NET.status || wasBi !== NET.bi) netChanged();
 }
@@ -282,9 +301,12 @@ function publicState(){
   };
 }
 function broadcast(){
-  if (!NET.clients) return;
+  if (!NET.clients && !NET.fb) return;
   NET.seq = (NET.seq || 0) + 1;
-  const msg = JSON.stringify(Object.assign(publicState(), { seq: NET.seq, t: Date.now() }));
+  const obj = Object.assign(publicState(), { seq: NET.seq, t: Date.now() });
+  if (NET.fb) { try { NET.fb.child('state').set(JSON.stringify(obj)); } catch (e) {} }
+  if (!NET.clients) return;
+  const msg = JSON.stringify(obj);
   NET.clients.forEach(c => { if (c && c.connected) { try { c.publish(topicBase() + '/state', msg, { qos: 1, retain: true }); } catch (e) {} } });
 }
 setInterval(() => { if (S.phase === 'lobby') netChanged(); }, 10000);
@@ -294,7 +316,7 @@ function qrSvg(text){
   return qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
 }
 function netLine(){
-  return NET.status === 'ok' ? `<span class="net ok">Connexion des téléphones prête (relais ${NET.up.filter(Boolean).length}/${NET.up.length}).</span>`
+  return NET.status === 'ok' ? `<span class="net ok">Connexion des téléphones prête (relais ${relayCount()}/${relayTotal()}${NET.fbUp ? ', dont Firebase' : ''}).</span>`
     : NET.status === 'bad' ? `<span class="net bad">Connexion des téléphones indisponible sur ce réseau${NET.err ? ' (' + esc(NET.err) + ')' : ''} : jouez avec les cartons A, B, C, D.</span>`
     : '<span class="net">Connexion au relais internet…</span>';
 }
@@ -361,7 +383,7 @@ function renderLobby(){
   app.querySelector('#back').onclick = () => { S.phase = 'setup'; render(); };
   app.querySelector('#go').onclick = askQuestion;
 }
-function askQuestion(){ S.phase = 'question'; S.picks = {}; S.gains = {}; S.t0 = Date.now(); render(); }
+function askQuestion(){ if (NET.fb) { try { NET.fb.child('answers').remove(); } catch (e) {} } S.phase = 'question'; S.picks = {}; S.gains = {}; S.t0 = Date.now(); render(); }
 
 function remaining(){ return Math.max(0, S.seconds - (Date.now() - S.t0)/1000); }
 

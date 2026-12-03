@@ -66,6 +66,9 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--gold); outl
 <body>
 <main class="wrap" id="app" aria-live="polite"></main>
 <script src="lib/mqtt.min.js"></script>
+<script src="lib/firebase-app-compat.js"></script>
+<script src="lib/firebase-database-compat.js"></script>
+<script src="config.js"></script>
 <script>
 const LETTERS = ['A', 'B', 'C', 'D'];
 const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
@@ -104,14 +107,35 @@ function brokerUrls(){
   const list = b ? b.split(',') : BROKERS, k = bi < list.length ? bi : 0;
   return [list[k]].concat(list.filter((_, i) => i !== k));
 }
-function relayDiag(){ const n = up.filter(Boolean).length; diag.server = n ? n + '/' + up.length + ' connecté(s)' : 'en cours'; }
+let fb = null, fbUp = false;
+function relayDiag(){ const n = up.filter(Boolean).length + (fbUp ? 1 : 0), tot = up.length + (fb ? 1 : 0); diag.server = n ? n + '/' + tot + ' connecté(s)' + (fbUp ? ' dont Firebase' : '') : 'en cours'; }
+function takeState(d){ if (d && d.v === 1 && (!st || !st.t || !d.t || d.t >= st.t)) onState(d); }
+function startWait(){
+  if (st) return;
+  diag.game = 'recherche';
+  clearTimeout(waitTimer);
+  waitTimer = setTimeout(() => { if (!st) { status = 'notfound'; diag.game = 'en attente de l’écran'; render(); } }, 12000);
+  if (status !== 'notfound') status = 'connecting';
+}
+function openFirebase(){
+  if (fb) { try { fb.child('state').off(); } catch (e) {} fb = null; fbUp = false; }
+  if (!window.QUIZ_FIREBASE || typeof firebase === 'undefined') return;
+  try {
+    const app = firebase.apps.length ? firebase.app() : firebase.initializeApp(window.QUIZ_FIREBASE);
+    const db = firebase.database(app);
+    const ref = db.ref('quiz/' + code); fb = ref;
+    db.ref('.info/connected').on('value', s => { if (fb !== ref) return; fbUp = !!s.val(); relayDiag(); if (fbUp) { hello(); startWait(); } render(); });
+    ref.child('state').on('value', s => { if (fb !== ref) return; const v = s.val(); if (typeof v === 'string') { let d; try { d = JSON.parse(v); } catch (e) { return; } takeState(d); } });
+  } catch (e) { diag.err = 'Firebase : ' + String(e && e.message || e).slice(0, 60); }
+}
 function connect(){
   clearTimeout(waitTimer);
   clients.forEach(c => { try { c.end(true); } catch (e) {} }); clients = []; up = []; client = null;
   if (!code) { status = 'nocode'; render(); return; }
-  if (typeof mqtt === 'undefined') { status = 'error'; diag.err = 'bibliothèque non chargée'; render(); return; }
   initTeam();
   status = 'connecting'; diag.server = 'en cours'; diag.game = 'attente'; diag.err = ''; render();
+  openFirebase();
+  if (typeof mqtt === 'undefined') { diag.err = 'bibliothèque non chargée'; render(); return; }
   brokerUrls().forEach((url, i) => {
     const c = mqtt.connect(url, { clientId: 'p-' + pid + '-' + rnd(4), connectTimeout: 8000, reconnectPeriod: 2500, clean: true, keepalive: 30 });
     clients[i] = c; up[i] = false;
@@ -119,26 +143,27 @@ function connect(){
       up[i] = true; client = c; relayDiag();
       c.subscribe(topicBase() + '/state', { qos: 1 });
       sendOn(c, 'hello', { team: myTeam });
-      if (!st) {
-        diag.game = 'recherche';
-        clearTimeout(waitTimer);
-        waitTimer = setTimeout(() => { if (!st) { status = 'notfound'; diag.game = 'en attente de l’écran'; render(); } }, 12000);
-        if (status !== 'notfound') status = 'connecting';
-      }
+      startWait();
       render();
     });
     c.on('message', (topic, buf) => {
       let d; try { d = JSON.parse(buf.toString()); } catch (e) { return; }
-      if (d && d.v === 1 && (!st || !st.t || !d.t || d.t >= st.t)) onState(d);
+      takeState(d);
     });
     c.on('error', e => { diag.err = String((e && e.message) || e).slice(0, 80); render(); });
     c.on('close', () => { if (up[i]) { up[i] = false; relayDiag(); render(); } });
   });
-  setTimeout(() => { if (!up.some(Boolean) && !st) { status = 'error'; diag.server = 'échec'; render(); } }, 15000);
+  setTimeout(() => { if (!up.some(Boolean) && !fbUp && !st) { status = 'error'; diag.server = 'échec'; render(); } }, 15000);
 }
 function hello(){ send('hello', { team: myTeam }); }
 function sendOn(c, kind, obj){ try { c.publish(topicBase() + '/' + kind, JSON.stringify(Object.assign({ pid }, obj)), { qos: 1 }); } catch (e) {} }
-function send(kind, obj){ clients.forEach(c => { if (c && c.connected) sendOn(c, kind, obj); }); }
+function send(kind, obj){
+  clients.forEach(c => { if (c && c.connected) sendOn(c, kind, obj); });
+  if (fb) {
+    const o = Object.assign({ pid }, obj); if (o.team === null || o.team === undefined) o.team = -1;
+    try { if (kind === 'hello') fb.child('hello/' + pid).set(Object.assign(o, { at: Date.now() })); else fb.child('answers').push(o); } catch (e) {}
+  }
+}
 clearInterval(helloTimer); helloTimer = setInterval(hello, 15000);
 
 function onState(d){
