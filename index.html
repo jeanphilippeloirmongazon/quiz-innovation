@@ -228,6 +228,7 @@ function openNet(){
   });
   peer.on('disconnected', () => { NET.status = 'wait'; netChanged(); setTimeout(() => { try { peer.reconnect(); } catch (e) {} }, 1500); });
   peer.on('error', e => {
+    NET.err = e.type || '';
     if (e.type === 'unavailable-id') { try { peer.destroy(); } catch (x) {} NET.peer = null; openNet(); return; }
     if (['network', 'server-error', 'socket-error', 'socket-closed', 'browser-incompatible', 'ssl-unavailable'].includes(e.type)) { NET.status = 'bad'; netChanged(); }
   });
@@ -274,8 +275,8 @@ function qrSvg(text){
 }
 function netLine(){
   return NET.status === 'ok' ? '<span class="net ok">Prêt : les téléphones peuvent se connecter.</span>'
-    : NET.status === 'bad' ? '<span class="net bad">Connexion des téléphones indisponible sur ce réseau : jouez avec les cartons A, B, C, D.</span>'
-    : '<span class="net">Connexion en cours…</span>';
+    : NET.status === 'bad' ? `<span class="net bad">Connexion des téléphones indisponible sur ce réseau${NET.err ? ' (' + esc(NET.err) + ')' : ''} : jouez avec les cartons A, B, C, D.</span>`
+    : '<span class="net">Connexion au serveur de mise en relation…</span>';
 }
 
 function render(){

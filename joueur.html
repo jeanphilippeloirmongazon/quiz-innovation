@@ -74,7 +74,8 @@ const fmt = n => Number(n).toLocaleString('fr-FR');
 const safeColor = c => /^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#556';
 
 let code = (location.hash.slice(1) || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-let peer = null, conn = null, st = null, status = 'idle', deadline = 0, tickId = null, retry = null, lastQ = -1;
+let peer = null, conn = null, st = null, status = 'idle', deadline = 0, tickId = null, retry = null, lastQ = -1, connTimer = null;
+const diag = { lib: typeof Peer !== 'undefined', server: 'attente', screen: 'attente', err: '' };
 
 function peerOpts(){
   const p = new URLSearchParams(location.search), h = p.get('peerhost');
@@ -83,36 +84,50 @@ function peerOpts(){
 function savedTeam(){ try { const v = localStorage.getItem('quiz-team-' + code); return v === null ? null : +v; } catch (e) { return null; } }
 function saveTeam(t){ try { localStorage.setItem('quiz-team-' + code, String(t)); } catch (e) {} }
 
+function resetPeer(){
+  clearTimeout(retry); clearTimeout(connTimer);
+  try { conn && conn.close(); } catch (e) {}
+  try { peer && peer.destroy(); } catch (e) {}
+  conn = null; peer = null;
+}
 function connect(){
-  clearTimeout(retry);
+  resetPeer();
+  diag.lib = typeof Peer !== 'undefined'; diag.err = '';
   if (!code) { status = 'nocode'; render(); return; }
-  if (typeof Peer === 'undefined') { status = 'error'; render(); return; }
-  status = 'connecting'; render();
-  if (!peer || peer.destroyed) {
-    peer = new Peer(peerOpts());
-    peer.on('open', openConn);
-    peer.on('error', e => {
-      if (e.type === 'peer-unavailable') status = 'notfound';
-      else if (status !== 'connected') status = 'error';
-      render(); scheduleRetry();
-    });
-    peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
-  } else if (peer.open) openConn();
+  if (!diag.lib) { status = 'error'; diag.err = 'bibliothèque non chargée'; render(); return; }
+  status = 'connecting'; diag.server = 'en cours'; diag.screen = 'attente'; render();
+  const p = new Peer(peerOpts());
+  peer = p;
+  p.on('open', () => { if (peer !== p) return; diag.server = 'connecté'; render(); openConn(); });
+  p.on('error', e => {
+    if (peer !== p) return;
+    diag.err = e.type || String(e);
+    if (e.type === 'peer-unavailable') { status = 'notfound'; diag.screen = 'introuvable'; }
+    else if (status !== 'connected') { status = 'error'; if (diag.server !== 'connecté') diag.server = 'échec'; }
+    render(); scheduleRetry();
+  });
+  p.on('disconnected', () => { try { p.reconnect(); } catch (e) {} });
 }
 function openConn(){
-  if (conn) { try { conn.close(); } catch (e) {} }
-  conn = peer.connect('quiz-innov-' + code, { reliable: true });
-  conn.on('open', () => {
-    status = 'connected';
+  const c = peer.connect('quiz-innov-' + code, { reliable: true });
+  conn = c; diag.screen = 'en cours'; render();
+  clearTimeout(connTimer);
+  connTimer = setTimeout(() => {
+    if (conn === c && !c.open) { status = 'timeout'; diag.screen = 'délai dépassé'; render(); scheduleRetry(); }
+  }, 12000);
+  c.on('open', () => {
+    if (conn !== c) return;
+    clearTimeout(connTimer);
+    status = 'connected'; diag.screen = 'connecté';
     const t = savedTeam();
-    if (t !== null) conn.send({ type: 'join', team: t }); else conn.send({ type: 'hello' });
+    if (t !== null) c.send({ type: 'join', team: t }); else c.send({ type: 'hello' });
     render();
   });
-  conn.on('data', d => { if (d && d.type === 'state') onState(d); });
-  conn.on('close', () => { status = 'lost'; render(); scheduleRetry(); });
-  conn.on('error', () => {});
+  c.on('data', d => { if (d && d.type === 'state') onState(d); });
+  c.on('close', () => { if (conn !== c) return; status = 'lost'; diag.screen = 'perdu'; render(); scheduleRetry(); });
+  c.on('error', e => { diag.err = (e && e.type) || 'connexion'; render(); });
 }
-function scheduleRetry(){ clearTimeout(retry); retry = setTimeout(connect, 3000); }
+function scheduleRetry(){ clearTimeout(retry); retry = setTimeout(connect, 5000); }
 
 function onState(d){
   st = d;
@@ -151,17 +166,19 @@ function renderConn(){
   const msg = {
     idle: 'Connexion…', connecting: 'Connexion à l’écran de la salle…',
     notfound: 'Aucune partie ne correspond à ce code. Vérifiez le code affiché à l’écran.',
-    error: 'Impossible de se connecter. Vérifiez votre connexion internet ; nouvel essai dans 3 secondes.',
+    error: 'Impossible de joindre le serveur de mise en relation. Vérifiez la connexion internet du téléphone ; nouvel essai dans 5 secondes.',
+    timeout: 'Le serveur répond, mais la liaison directe avec l’écran n’aboutit pas : le réseau la bloque sans doute. Essayez en 4G ou sur un autre Wi-Fi. Nouvel essai dans 5 secondes.',
     lost: 'Connexion perdue. Reconnexion…', nocode: 'Entrez le code affiché à l’écran.', connected: 'Connexion…'
   }[status] || 'Connexion…';
   app.innerHTML = `<div class="center">
     <p class="eyebrow">Quiz des équipes</p><h1>Rejoindre la partie</h1><p class="muted">${msg}</p>
+    <p class="muted" style="font-size:13px">Serveur : ${esc(diag.server)} · Écran : ${esc(diag.screen)}${diag.err ? ' · erreur : ' + esc(diag.err) : ''}</p>
     <form class="codein" id="f"><input id="code" inputmode="text" autocomplete="off" autocapitalize="characters" maxlength="8" placeholder="CODE" value="${esc(code)}" aria-label="Code de la partie"><button class="btn" type="submit">OK</button></form>
   </div>`;
   document.getElementById('f').onsubmit = e => {
     e.preventDefault();
     const v = document.getElementById('code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (v) { code = v; history.replaceState(null, '', '#' + code); lastQ = -1; st = null; connect(); }
+    if (v) { code = v; history.replaceState(null, '', '#' + code); lastQ = -1; st = null; } connect();
   };
 }
 function renderTeams(){
